@@ -3,8 +3,8 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 foreach($part in @(
-    @{Source='browser-extension';File='PaperLoop-Browser-Extension-0.3.41.zip';Version='0.3.41'},
-    @{Source='zotero-plugin';File='PaperLoop-for-Zotero-0.5.7.xpi';Version='0.5.7'}
+    @{Source='browser-extension';File='PaperLoop-Browser-Extension-0.3.46.zip';Version='0.3.46'},
+    @{Source='zotero-plugin';File='PaperLoop-for-Zotero-0.5.14.xpi';Version='0.5.14'}
 )){
     $source=Join-Path $repo $part.Source
     $package=Join-Path (Join-Path $repo $PackageDirectory) $part.File
@@ -13,7 +13,7 @@ foreach($part in @(
         $expected=@{}
         foreach($file in Get-ChildItem -LiteralPath $source -Recurse -File){
             $relative=[IO.Path]::GetRelativePath($source,$file.FullName).Replace('\','/')
-            if($relative -match '(^|/)(tests?|\.git|node_modules)/|\.test\.[cm]?js$|\.ps1$|TEST-CHECKLIST\.md$'){continue}
+            if($relative -match '(^|/)(tests?|\.git|node_modules|_metadata)/|\.test\.[cm]?js$|\.ps1$|TEST-CHECKLIST\.md$'){continue}
             $expected[$relative]=$file.FullName
         }
         if($zip.Entries.Count -ne $expected.Count){throw 'Unexpected ZIP entry count'}

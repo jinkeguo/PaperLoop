@@ -41,6 +41,11 @@ async function runTests(addonData) {
     const lib=Zotero.Libraries.userLibraryID,target='L'+lib;
     const collection=new Zotero.Collection();collection.libraryID=lib;collection.name='Isolated fallback collection';await collection.saveTx();
     const targetID='C'+collection.id;
+    if(Zotero.Prefs.get('paperloop.test.agentE2E')){
+      Services.scriptloader.loadSubScript(addonData.rootURI+'agent-tests.js');
+      await testAgentBridge(Zotero.getMainWindow(),collection,check,root,profile,true);
+      result.ok=true;
+    }else{
     const sessionID=Zotero.Utilities.randomString(24),id='fallback-no-doi';
     const incoming={id,itemType:'journalArticle',title:'Isolated Embedded Metadata fallback without DOI',url:'https://example.invalid/fallback',creators:[],tags:[],notes:[],attachments:[]};
     const base={eventID:Zotero.Utilities.randomString(24),targetID,note:'<h1>PaperLoop 思考</h1>',items:[incoming]};
@@ -101,9 +106,14 @@ async function runTests(addonData) {
     const core=syncWindow._currentEditorInstance._editorCore,json=JSON.parse(JSON.stringify(core.view.state.doc.toJSON()));let insertion;
     function locate(node,pos,isRoot=false){if(node.type==='text'){if(insertion===undefined&&node.text.includes('Native base text'))insertion=pos+node.text.length;return node.text.length;}let size=0;for(const child of node.content||[])size+=locate(child,pos+(isRoot?0:1)+size);return node.content?size+2:1;}
     locate(json,0,true);check(insertion!==undefined,'actual native editable paragraph located');
-    // Match saveSync(): consume the dirty editor snapshot. getDataSync(false)
-    // leaves it pending and manufactures a stale second write during teardown.
-    core.view.dispatch(core.view.state.tr.insertText(' + native change',insertion));await editor._editorInstance._save(JSON.parse(JSON.stringify(syncWindow.getDataSync(true))));await Zotero.Promise.delay(200);
+    // Reading getDataSync(true) doesn't cancel the editor's scheduled save.
+    // Wait for the normal update and transaction instead of injecting a second write.
+    core.view.dispatch(core.view.state.tr.insertText(' + native change',insertion));
+    const nativeSaved=()=>note.getNote().includes('+ native change')&&!syncWindow.getDataSync(true);
+    const nativeDeadline=Date.now()+10000;
+    while(!nativeSaved()&&Date.now()<nativeDeadline)await Zotero.Promise.delay(50);
+    await Zotero.DB.waitForTransaction?.();
+    check(nativeSaved(),'native editor autosave commits before the browser merge');
     const nativeChanged=note.getNote(),browserChanged=baseForSync.replace('Browser base text','Browser base text + browser change');
     const merged=scope.Zotero.PaperLoopSync.merge(baseForSync,browserChanged,nativeChanged);
     check(merged.ok&&merged.html.includes('+ native change')&&merged.html.includes('+ browser change'),'actual native and browser edits merge without dropping either side');
@@ -120,9 +130,18 @@ async function runTests(addonData) {
       catch(error){if(error.status!==409||attempt===2)throw error;const fresh=await request(Notebook,{...nativeTarget,action:'read'});check(scope.Zotero.PaperLoopSync.equal(repeatBase,fresh.noteHTML),'repeat-save retry is only native normalization');repeatBase=fresh.noteHTML;}
     }
     await Zotero.Promise.delay(1500);
+    result.repeatSave={base:repeatBase,returned:state.noteHTML,actual:note.getNote()};
     check(note.getNote().includes('+ second save')&&note.getNote().includes('+ native change'),'repeated browser save survives open native editors');
     result.sync={baseHTML:baseForSync,normalizedHTML:normalized,nativeHTML:nativeChanged,mergedHTML:state.noteHTML};
+    editor?.remove();editor=null;
+    Services.scriptloader.loadSubScript(addonData.rootURI+'workbench-tests.js');
+    await testWorkbench(win,item,check,root);
+    Services.scriptloader.loadSubScript(addonData.rootURI+'workbench-api-tests.js');
+    await testWorkbenchAPI(win,item,check,root);
+    Services.scriptloader.loadSubScript(addonData.rootURI+'agent-tests.js');
+    await testAgentBridge(win,collection,check,root,profile,false);
     result.ok=true;
+    }
   }catch(error){result.error=String(error)+'\n'+(error.stack||'');Zotero.logError(error);}
   try{editor?.remove();}catch(_){}
   result.passed=result.tests.length;const reportFile=root.clone();reportFile.append('report.json');await IOUtils.writeJSON(reportFile.path,result);

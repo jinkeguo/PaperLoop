@@ -72,7 +72,10 @@ try {
 		"keep-mv3-alive.js",
 		"paperloop-auto-display-policy.js",
 		"background.js",
-		"paperloop-images.js"
+		"paperloop-images.js",
+		"paperloop-agent-url.js",
+		"paperloop-agent-runner.js",
+		"paperloop-agent-worker.js"
 	];
 
 	for (let script of scriptsToImport) {

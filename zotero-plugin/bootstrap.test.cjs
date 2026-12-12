@@ -14,6 +14,9 @@ const context = vm.createContext({
 	WeakSet,
 	Date,
 	URL,
+	Cc: {'@mozilla.org/security/random-generator;1': {getService:()=>({generateRandomBytes:()=>new Uint8Array(32).fill(42)})}},
+	Ci: {},
+	IOUtils: {async writeJSON(){}},
 	setInterval() { calls.push(['setInterval']); return 1; },
 	clearInterval() { calls.push(['clearInterval']); },
 	setTimeout,
@@ -22,6 +25,7 @@ const context = vm.createContext({
 		version,
 		initializationPromise: Promise.resolve().then(() => calls.push(['initialized'])),
 		Server: {Endpoints: {}},
+		Prefs: {get:()=>undefined},
 		Reader: {
 			registerEventListener(...args) { calls.push(['reader-register', ...args]); },
 			_unregisterEventListenerByPluginID(...args) { calls.push(['reader-unregister', ...args]); }
@@ -40,6 +44,7 @@ if (!privateCleanup) {
 }
 
 context.Services = {
+	dirsvc: {get:()=>({clone:()=>({path:'test-profile/paperloop-cli.json',append(){}})})},
 	scriptloader: {
 		loadSubScript(uri) {
 			const file = uri.replace('test://paperloop/', '');
@@ -54,11 +59,11 @@ vm.runInContext(bootstrap, context, {filename: 'bootstrap.js'});
 
 	await context.startup({
 		id: 'paperloop-doi-bridge@paperloop.app',
-		version: '0.5.6',
+		version: '0.5.14',
 		rootURI: 'test://paperloop/'
 	});
 	assert.equal(calls.some(call => call[0] === 'error'), false);
-	assert.equal(Object.keys(context.Zotero.Server.Endpoints).length, 10);
+	assert.equal(Object.keys(context.Zotero.Server.Endpoints).length, 13);
 	assert.equal(
 		Object.values(context.Zotero.Server.Endpoints)
 			.every(Endpoint => Endpoint.prototype.init.length === 1),
@@ -79,8 +84,8 @@ vm.runInContext(bootstrap, context, {filename: 'bootstrap.js'});
 		['paperloop-doi-bridge@paperloop.app']
 	);
 	else assert.equal(calls.filter(call=>call[0]==='reader-public-unregister').length,1);
-	await context.startup({id:'paperloop-doi-bridge@paperloop.app',version:'0.5.6',rootURI:'test://paperloop/'});
-	assert.equal(Object.keys(context.Zotero.Server.Endpoints).length,10);
+	await context.startup({id:'paperloop-doi-bridge@paperloop.app',version:'0.5.14',rootURI:'test://paperloop/'});
+	assert.equal(Object.keys(context.Zotero.Server.Endpoints).length,13);
 	context.shutdown();
 	assert.equal(Object.keys(context.Zotero.Server.Endpoints).length,0);
 	assert.equal(calls.some(call=>call[0]==='error'),false);

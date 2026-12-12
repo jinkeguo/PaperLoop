@@ -111,14 +111,23 @@ Zotero.ItemSaver.saveAttachmentToZotero = async function(attachment, sessionID, 
  * Fetch one Translator-provided PDF with the browser's authenticated request context and
  * attach it to an already-existing Zotero parent through the PaperLoop Bridge.
  */
-Zotero.ItemSaver.saveExistingPDFToZotero = async function(attachment, tab) {
+Zotero.ItemSaver.saveExistingPDFToZotero = async function(attachment, tab, validatePDF) {
 	if (!attachment || attachment.mimeType !== 'application/pdf') {
 		throw new Error('PaperLoop 只能补充 PDF 附件');
 	}
 	if (!attachment.libraryID || !attachment.itemKey) {
 		throw new Error('PaperLoop 缺少 PDF 的目标条目信息');
 	}
-	const arrayBuffer = await this._fetchAttachment(attachment, tab);
+	// Only a worker-local caller can supply a function. Injected messages pass
+	// the numeric frame ID here and retain normal manual save behaviour.
+	const scoped = typeof validatePDF === 'function';
+	const arrayBuffer = await this._fetchAttachment(attachment, tab, !scoped, scoped ? validatePDF : null);
+	return this._storeExistingPDF(scoped ? {...attachment, url:attachment.articleURL} : attachment, arrayBuffer);
+};
+
+// Local import shared with the agent worker. No network fetch or challenge
+// handling here: the caller supplies the already downloaded PDF bytes.
+Zotero.ItemSaver._storeExistingPDF = async function(attachment, arrayBuffer) {
 	const bytes = new Uint8Array(arrayBuffer);
 	if (bytes.byteLength > 64 * 1024 * 1024) {
 		throw new Error('PDF 超过 64 MiB，未自动补充');
@@ -248,7 +257,7 @@ Zotero.ItemSaver._createServerAttachmentItem = async function(attachment) {
 	return response.success[0];
 },
 
-Zotero.ItemSaver._fetchAttachment = async function(attachment, tab, attemptBotProtectionBypass=true) {
+Zotero.ItemSaver._fetchAttachment = async function(attachment, tab, attemptBotProtectionBypass=true, validatePDF=null) {
 	let options = { responseType: "arraybuffer", timeout: 60000, successCodes: false };
 	let cookies;
 	try {
@@ -271,6 +280,11 @@ Zotero.ItemSaver._fetchAttachment = async function(attachment, tab, attemptBotPr
 		"Cookie": cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
 	}
 	options.referrer = attachment.referrer;
+	if (typeof validatePDF === 'function') {
+		// Use the same originating tab, referrer and Connector transport as the
+		// button. No automatic challenge handling or retries on an Agent job.
+		return Zotero.HTTP.request('GET', attachment.url, {...options, maxBackoff:0, validatePDF});
+	}
 
 	// Bot bypass is not supported in Safari (cannot intercept file download popup)
 	attemptBotProtectionBypass = attemptBotProtectionBypass && !Zotero.isSafari;

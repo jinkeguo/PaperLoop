@@ -15,6 +15,9 @@ New-Item -ItemType Directory -Path (Join-Path $folder 'docs') | Out-Null
 Copy-Item -LiteralPath (Join-Path $packages "PaperLoop-for-Zotero-$nativeVersion.xpi") -Destination $folder
 Copy-Item -LiteralPath (Join-Path $repo 'docs/INSTALLATION.md') -Destination (Join-Path $folder 'START-HERE.txt')
 Copy-Item -LiteralPath (Join-Path $repo 'COPYING'),(Join-Path $repo 'NOTICE.md') -Destination $folder
+foreach($name in @('paperloop.ps1','paperloop-agent.ps1','Agent-使用说明.txt','使用说明.txt','给Agent的操作说明.txt')){
+ Copy-Item -LiteralPath (Join-Path $repo "cli/$name") -Destination $folder
+}
 foreach($name in @('INSTALLATION.md','CREDITS.md','PRIVACY.md','COMPATIBILITY.md')){Copy-Item -LiteralPath (Join-Path $repo "docs/$name") -Destination (Join-Path $folder 'docs')}
 New-Item -ItemType Directory -Path (Join-Path $folder 'docs/validation') | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo "docs/validation/v$version.md") -Destination (Join-Path $folder 'docs/validation')

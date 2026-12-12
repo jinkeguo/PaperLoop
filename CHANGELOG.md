@@ -1,5 +1,12 @@
 # Changelog
 
+## PaperLoop 0.3.46 / Zotero 0.5.14 — 2026-12-12
+
+- 配对浏览器后，Agent 可按分类收藏知网和 ScienceDirect 文献，下载可访问的 PDF，并在完成登录后继续原任务。
+- A local agent can use your paired browser to collect CNKI and ScienceDirect papers by collection, download available PDFs and resume after sign-in.
+
+[中英文说明 / Release notes](docs/releases/v0.3.46.md) · [验证记录 / Validation](docs/validation/v0.3.46.md)
+
 ## PaperLoop 0.3.41 / Zotero 0.5.7 — 2026-10-08
 
 - 新主题与浏览器宠物；修复保存、网址变化后的草稿保留和操作卡住的问题。

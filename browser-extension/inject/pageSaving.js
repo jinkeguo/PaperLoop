@@ -249,7 +249,104 @@ let PageSaving = {
 
 	async paperLoopDetect() {
 		await this.onPageLoad(true);
+		if (this._paperLoopPublisherDenied()) return {...this._paperLoopPageState(), status:'access-denied', count:0};
 		return {...this._paperLoopDetection, ...this._paperLoopPageState(), count: this.translators.length};
+	},
+
+	_paperLoopPublisherDenied() {
+		if (!/^https:\/\/(?:www\.)?sciencedirect\.com\/science\/article\//i.test(document.location.href)) return false;
+		if (document.querySelector('meta[name="citation_title"],meta[name="citation_doi"]')) return false;
+		const status = globalThis.performance?.getEntriesByType?.('navigation')?.[0]?.responseStatus;
+		return status === 403 || /^\s*There was a problem providing the content you requested\b/i.test(
+			(document.body?.innerText || '').slice(0,240));
+	},
+
+	// Called only in this extension's isolated main frame. Keep the translated
+	// item here until the worker rechecks the live authorization and target.
+	_paperLoopAgentBlock(url) {
+		if (document.location.href !== url || window.top !== window) return 'PAGE_CHANGED';
+		const title = (document.title || '').trim();
+		const text = (document.body?.innerText || '').slice(0, 2500);
+		if (this._paperLoopPageState().verification
+				|| /^(请稍候|安全验证|Just a moment|Attention required|Are you a robot|Verify you are human|Security Check)/i.test(title)
+				|| /Are you a robot\?|Verify you are human|请完成安全验证|拖动下方拼图|请先完成验证/i.test(text)) return 'VERIFICATION_REQUIRED';
+		if (/^(?:Sign in|Log in|Login|登录|用户登录|机构登录|统一身份认证)(?:$|\s|[-–—|｜])/i.test(title)
+				|| /(?:请先登录后|请登录后(?:访问|查看|下载)|请使用机构账号登录|Sign in to (?:continue|access this article)|Login required)/i.test(text)) return 'LOGIN_REQUIRED';
+		if (this._paperLoopPublisherDenied() || /^(?:Access denied|Forbidden|拒绝访问|访问受限|403\b)/i.test(title)
+				|| /(?:Your (?:institution|organization) does not have access|没有(?:全文|下载|访问)权限|您暂无访问权限)/i.test(text)) return 'ACCESS_DENIED';
+		return null;
+	},
+
+	async paperLoopPrepareAgent(url, nonce, expectedDOI) {
+		this._agentPrepared = null;
+		const block = () => this._paperLoopAgentBlock(url);
+		let reason = block();
+		if (reason) return {reason};
+		const detection = await this.paperLoopDetect();
+		reason = block();
+		if (reason) return {reason};
+		if (detection.status !== 'ready' || !this.translators.length) return {reason:'NO_TRANSLATOR'};
+		const types = new Set(['journalArticle', 'conferencePaper', 'thesis', 'bookSection', 'report', 'preprint']);
+		if (this.translators[0].itemType === 'multiple') return {reason:'UNSUPPORTED_ITEM'};
+		const translators = this.translators.filter(t => !t.itemType || types.has(t.itemType));
+		if (!translators.length) return {reason:'UNSUPPORTED_ITEM'};
+		let multiple = false, items;
+		try {
+			const translate = await this._initTranslate(translators[0].itemType);
+			({items} = await Zotero.TranslateWeb.translate({
+				translate, translators,
+				onSelect(_obj, _choices, done) { multiple = true; done(false); }
+			}));
+		}
+		catch (_) { return {reason:block() || (multiple ? 'UNSUPPORTED_ITEM' : 'NO_TRANSLATOR')}; }
+		reason = block();
+		if (reason) return {reason};
+		if (multiple || !Array.isArray(items) || items.length !== 1
+				|| !types.has(items[0]?.itemType) || !String(items[0].title || '').trim()) return {reason:'UNSUPPORTED_ITEM'};
+		const item = items[0];
+		const doi = (Zotero.Utilities.cleanDOI(item.DOI || '') || '').toLowerCase();
+		if (expectedDOI && (!doi || doi !== expectedDOI)) return {reason:'DOI_MISMATCH'};
+		const attachments = Array.isArray(item.attachments) ? item.attachments : [];
+		const pdfs = attachments.filter(a => a?.mimeType === 'application/pdf' && a.snapshot !== false && typeof a.url === 'string');
+		const pdf = pdfs.find(a => a.isPrimary || /full text pdf/i.test(a.title || '')) || pdfs[0];
+		// A page can include PDF links for related articles. Keep visible links
+		// in page order. Only the worker can validate the publisher and PII.
+		const viewLinks = [];
+		if (/^https:\/\/(?:www\.)?sciencedirect\.com\//i.test(url)) {
+			for (const a of document.querySelectorAll('a[href*="/pdf" i], a[href*=".pdf" i]')) {
+				if (a.hidden || a.getAttribute('aria-disabled') === 'true' || a.hasAttribute('download')
+					|| !a.getClientRects().length || (a.checkVisibility && !a.checkVisibility({visibilityProperty:true,opacityProperty:true}))) continue;
+				const label = [a.innerText, a.getAttribute('aria-label'), a.title].join(' ');
+				const view = /\b(?:view|open|read)\s+(?:full[ -]?text\s+)?pdf\b|(?:查看|阅读)\s*PDF/i.test(label)
+					|| (a.target === '_blank' && /\/(?:pdfft|pdfex)\b/i.test(a.pathname));
+				if (a.href.length <= 8192) viewLinks.push({url:a.href, view});
+				if (viewLinks.length >= 24) break;
+			}
+		}
+		// A single page snapshot is the only attachment handled by the normal
+		// save session. The worker handles the explicitly scoped PDF separately.
+		item.attachments = attachments.some(a => a?.mimeType === 'text/html' && a.snapshot !== false)
+			? [{mimeType:'text/html', title:'Snapshot', url}] : [];
+		this._agentPrepared = {item, url, nonce, at: Date.now()};
+		return {doi, pdf:pdf?.url || '', viewLinks, url};
+	},
+
+	async paperLoopCommitAgent(url, nonce, targetID, createTicket, articleURL) {
+		const draft = this._agentPrepared;
+		this._agentPrepared = null;
+		const reason = this._paperLoopAgentBlock(url);
+		if (reason) return {reason};
+		if (!draft || draft.nonce !== nonce || draft.url !== url || Date.now() - draft.at > 60000) return {reason:'PAGE_CHANGED'};
+		if (typeof createTicket !== 'string' || !/^[a-f0-9]{32}$/.test(createTicket)) return {reason:'AUTHORIZATION_EXPIRED'};
+		const saver = new Zotero.ItemSaver({
+			sessionID: Zotero.Utilities.randomString(24), itemType: draft.item.itemType, baseURI:url,
+			paperLoop:{agent:true, createTicket, articleURL, targetID, eventID:Zotero.Utilities.randomString(24), note:'<h1>PaperLoop 思考</h1>'}
+		});
+		const result = await saver.saveItems([draft.item], () => {});
+		const linked = result?.[0]?.paperLoop;
+		if (linked?.status !== 'existing' || !linked.itemKey) return {reason:'SAVE_UNCONFIRMED'};
+		const {libraryID, itemKey, noteKey, hasPDF, filesEditable} = linked;
+		return {libraryID, itemKey, noteKey, hasPDF, filesEditable};
 	},
 
 	async paperLoopSaveSnapshot(data) {

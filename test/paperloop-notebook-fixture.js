@@ -9,7 +9,13 @@ const parent={id:1,key:'PARENT01',libraryID:1,getField:()=>document.title,isRegu
 const target={targetID:'C1',name:'evtol 低空',path:'我的文库 / evtol 低空',libraryID:1};
 window.browser={
  storage:{local:{async get(keys){keys=keys===null?Object.keys(memory):typeof keys==='string'?[keys]:keys;return Object.fromEntries(keys.filter(k=>k in memory).map(k=>[k,memory[k]]));},async set(value){Object.assign(memory,structuredClone(value));},async remove(key){delete memory[key];}}},
- runtime:{getURL:path=>location.origin+'/'+path,onMessage:{addListener:fn=>listeners.push(fn)},async sendMessage([method,args]){try{return await fixture.bridgeAPI[method.split('.')[1]](...args);}catch(e){return ['error',JSON.stringify({message:e.message,status:e.status})];}}},
+ runtime:{getURL:path=>location.origin+'/'+path,onMessage:{addListener:fn=>listeners.push(fn)},async sendMessage(input){
+   if(input?.type==='paperloop-agent-indicator'){
+    if(input.command==='open'){fixture.agentOptionsOpened=true;return {ok:true};}
+    return fixture.agentIndicator||{phase:'off'};
+   }
+   const [method,args]=input;try{return await fixture.bridgeAPI[method.split('.')[1]](...args);}catch(e){return ['error',JSON.stringify({message:e.message,status:e.status})];}
+ }},
  tabs:{async get(){return fixture.tab;},async sendMessage(id,data){if(data.type==='paperloop:image-context')return fixture.contexts?.get(data.srcUrl)||fixture.imageContext;fixture.notices.push(data);for(const l of listeners)l(data);}},
  action:{async setBadgeText(){}}, i18n:{getUILanguage:()=> 'zh-CN'}
 };

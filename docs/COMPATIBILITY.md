@@ -1,8 +1,21 @@
 # Zotero compatibility / 兼容性
 
-Browser 0.3.41 · Native plugin 0.5.7
+Browser 0.3.46 · Native plugin 0.5.14
 
 ## Runtime coverage
+
+| Windows x64 host | Native checks passed | Agent integration |
+| --- | ---: | --- |
+| Zotero 7.0.32 | 119 | Native bridge |
+| Zotero 8.0.4 | 119 | Native bridge |
+| Zotero 9.0.6 | 119 | Native bridge |
+| Zotero 10.0.10 | 119 | Native bridge and 49 isolated Edge integration checks |
+
+Each host loaded the same 0.5.14 XPI in a disposable library. The native checks include DOCX reading, filtering, drag order, gray and restore, CLI changes, authorization and note saving. The Edge integration uses controlled publisher pages. See [0.3.46 validation](validation/v0.3.46.md).
+
+四个版本使用同一份安装包和隔离文库。浏览器与 Zotero 完整联测使用 Zotero 10.0.10 和受控论文页。真实网站的结果受登录状态、全文权限和网页变化影响。
+
+## Earlier releases
 
 Browser 0.3.41 passed 196 isolated Edge UI/save checks, 19 command-line regression files and three real MV3 message-routing checks. Native plugin 0.5.7 remains unchanged; this update does not rerun publisher acceptance or the four-version native runtime matrix. See [0.3.41 review and validation](validation/v0.3.41.md).
 

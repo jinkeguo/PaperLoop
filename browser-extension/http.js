@@ -340,7 +340,8 @@ Zotero.HTTP = new function() {
 			}
 
 			
-			Zotero.debug(`HTTP ${method} ${url}${logBody}`);
+			const scopedPDF = typeof options.validatePDF === 'function';
+			if (!scopedPDF) Zotero.debug(`HTTP ${method} ${url}${logBody}`);
 			if (options.responseType == '') {
 				options.responseType = 'text';
 			}
@@ -380,6 +381,7 @@ Zotero.HTTP = new function() {
 					err = new Zotero.HTTP.TimeoutError(url, options.timeout);
 				}
 				else {
+					if (scopedPDF) throw new Error('PDF_FAILED');
 					Zotero.debug(`HTTP 0 ${url} response: ${e.message}`);
 					if (options.successCodes === false) {
 						return {
@@ -404,6 +406,9 @@ Zotero.HTTP = new function() {
 				}
 			}
 			
+			// Local-only attachment callback. Check URL, type and size before
+			// buffering bytes, and never log a temporary publisher URL.
+			if (scopedPDF) return await options.validatePDF(response);
 			let responseData;
 			if (options.responseType == 'arraybuffer') {
 				responseData = await response.arrayBuffer();

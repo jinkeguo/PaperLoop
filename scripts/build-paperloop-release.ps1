@@ -6,8 +6,8 @@ $outputRoot = [IO.Path]::GetFullPath((Join-Path $repositoryRoot $OutputDirectory
 if (!$outputRoot.StartsWith($repositoryRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must stay within this repository' }
 New-Item -ItemType Directory -Path $outputRoot -Force | Out-Null
 foreach ($component in @(
-    @{Source='browser-extension';Name='PaperLoop-Browser-Extension';Version='0.3.41';Extension='zip'},
-    @{Source='zotero-plugin';Name='PaperLoop-for-Zotero';Version='0.5.7';Extension='xpi'}
+    @{Source='browser-extension';Name='PaperLoop-Browser-Extension';Version='0.3.46';Extension='zip'},
+    @{Source='zotero-plugin';Name='PaperLoop-for-Zotero';Version='0.5.14';Extension='xpi'}
 )) {
     $source = Join-Path $repositoryRoot $component.Source
     $manifest = Get-Content -LiteralPath (Join-Path $source 'manifest.json') -Raw | ConvertFrom-Json
@@ -19,7 +19,7 @@ foreach ($component in @(
     try {
         foreach ($file in Get-ChildItem -LiteralPath $source -Recurse -File | Sort-Object FullName) {
             $relative = [IO.Path]::GetRelativePath($source,$file.FullName).Replace('\','/')
-            if ($relative -match '(^|/)(tests?|\.git|node_modules)/|\.test\.[cm]?js$|\.ps1$|TEST-CHECKLIST\.md$') { continue }
+            if ($relative -match '(^|/)(tests?|\.git|node_modules|_metadata)/|\.test\.[cm]?js$|\.ps1$|TEST-CHECKLIST\.md$') { continue }
             $entry = $zip.CreateEntry($relative,[IO.Compression.CompressionLevel]::Optimal)
             $entry.LastWriteTime = [DateTimeOffset]::Parse('2026-09-22T00:00:00+00:00')
             $inputStream = [IO.File]::OpenRead($file.FullName)

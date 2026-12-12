@@ -19,13 +19,33 @@ async function evaluate(expression){const r=await command('Runtime.evaluate',{ex
  child=cp.spawn('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-port=0',`--user-data-dir=${profile}`,'--window-size=1440,960',pageURL],{windowsHide:true,stdio:['ignore','ignore','pipe']});
  child.stderr.on('data',chunk=>stderr=(stderr+chunk).slice(-6000));
  let port;for(let i=0;i<100;i++){await delay(150);try{port=fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').split(/\r?\n/)[0];break;}catch(_){}}
- if(!port)throw new Error('Edge did not start; exit='+child.exitCode+'; '+stderr);const tabs=await (await fetch(`http://127.0.0.1:${port}/json`)).json();const tab=tabs.find(t=>t.type==='page');
+ if(!port)throw new Error('Edge did not start; exit='+child.exitCode+'; '+stderr);
+ let tab;
+ for(let i=0;i<150&&!tab;i++){
+  const tabs=await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+  tab=tabs.find(t=>t.type==='page'&&t.url===pageURL);
+  if(!tab)await delay(100);
+ }
+ if(!tab)throw new Error('Isolated sidebar fixture page was not loaded');
  socket=new WebSocket(tab.webSocketDebuggerUrl);await new Promise((r,j)=>{socket.addEventListener('open',r,{once:true});socket.addEventListener('error',j,{once:true});});
  await command('Emulation.setDeviceMetricsOverride',{width:1440,height:960,deviceScaleFactor:1,mobile:false});
  await command('Emulation.setFocusEmulationEnabled',{enabled:true});await command('Page.enable');await command('Page.bringToFront');
- for(let i=0;i<100;i++){if(await evaluate('!!(window.fixture && window.fixture.uiTests && window.Zotero?.PaperLoopSidebar)'))break;await delay(100);}
+ for(let i=0;i<=250;i++){if(await evaluate('!!(window.fixture?.uiTests && window.Zotero?.PaperLoopSidebar && window.browser?.runtime)'))break;if(i===250)throw new Error('Isolated sidebar fixture did not initialize');await delay(100);}
  await evaluate('(()=>{const runtime=window.browser.runtime;Object.defineProperty(window.browser,"runtime",{get:()=>runtime,set(){},configurable:false});return true;})()');
  await evaluate('(async()=>{await fixture.setup();await fixture.backendTests();await fixture.uiSetup();return true;})()');
+ if(process.env.PAPERLOOP_AGENT_INDICATOR_ONLY){
+  const results=[];
+  for(const [phase,label] of Object.entries({off:'未开启',on:'已开启',running:'收藏中',login:'等待登录',verification:'等待验证',offline:'等待连接',check_target:'检查分类'})){
+   const state=await evaluate(`(async()=>{fixture.agentIndicator={phase:'${phase}',expiresAt:Date.now()+3600000};document.dispatchEvent(new Event('visibilitychange'));await fixture.delay(80);const b=fixture.shadow.querySelector('.agent-status'),r=b.getBoundingClientRect(),save=fixture.shadow.querySelector('.save').getBoundingClientRect();return {text:b.textContent,x:r.x+r.width/2,y:r.y+r.height/2,visible:r.width>0&&r.height>0&&r.right<=save.x&&r.bottom<=innerHeight};})()`);
+   assert.ok(state.text.includes(label)&&state.visible,JSON.stringify(state));
+   if(phase==='off'){
+    for (const type of ['mousePressed','mouseReleased'])await command('Input.dispatchMouseEvent',{type,x:state.x,y:state.y,button:'left',clickCount:1});
+    assert.equal(await evaluate('fixture.agentOptionsOpened'),true);
+   }
+   results.push(phase);
+  }
+  console.log('Visible Agent states and trusted sidebar click verified: '+results.join(', '));return;
+ }
  if(process.env.PAPERLOOP_ISOLATION_ONLY){const tests=await evaluate('fixture.backupIsolationTests()');fs.writeFileSync(path.join(output,'backup-isolation-report.json'),JSON.stringify({passed:tests.length,tests},null,2));console.log(JSON.stringify({passed:tests.length,tests},null,2));return;}
  if(process.env.PAPERLOOP_README_PREVIEW){await require('../test/paperloop-readme-preview.cjs')({command,evaluate,output});return;}
  if(process.env.PAPERLOOP_INTERACTION_ONLY){await require('../test/paperloop-0335-driver.cjs')({command,evaluate});return;}

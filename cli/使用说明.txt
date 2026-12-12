@@ -1,0 +1,54 @@
+PaperLoop 0.5.14 · 命令行编排
+
+安装
+1. 在 Zotero 的“工具 → 插件”中，从文件安装包内的 PaperLoop-for-Zotero-0.5.14.xpi，重启 Zotero。
+2. 解压整个压缩包，在 paperloop.ps1 所在文件夹打开 PowerShell。操作期间保持 Zotero 打开。
+3. 仅编排文献时可单独使用此脚本。如需 Agent 收藏，请按同目录的“Agent-使用说明.txt”更新浏览器扩展。
+
+先查看连接与分类
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\paperloop.ps1 status
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\paperloop.ps1 targets
+
+targets 返回 libraryID（文库编号）与 collections 中的 key（分类标识）。
+下列示例中的 ABCD1234、KEY00001 等都是占位符，替换成实际结果。
+整个文库用 -CollectionKey library；分类和整个文库各自保存顺序。
+
+查看文献与连续编号
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\paperloop.ps1 list -LibraryId 1 -CollectionKey ABCD1234 -Table
+
+移动到第 1 位 / 下移一位
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\paperloop.ps1 move -LibraryId 1 -CollectionKey ABCD1234 -ItemKey KEY00001 -Position 1
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\paperloop.ps1 move -LibraryId 1 -CollectionKey ABCD1234 -ItemKey KEY00001 -Direction down
+上移用 -Direction up。
+
+灰置 / 恢复（支持多篇）
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\paperloop.ps1 gray -LibraryId 1 -CollectionKey ABCD1234 -ItemKeys KEY00001,KEY00002
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\paperloop.ps1 restore -LibraryId 1 -CollectionKey ABCD1234 -ItemKeys KEY00001,KEY00002
+灰置文献保留在“暂不采用”区域，不占编号；恢复后重新参与编号。
+
+一次指定全部顺序
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\paperloop.ps1 reorder -LibraryId 1 -CollectionKey ABCD1234 -ItemKeys KEY00003,KEY00001,KEY00002
+需列出该分类中所有参与编号的文献，不包含灰置文献。
+
+撤销最近一次命令行修改
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\paperloop.ps1 undo -LibraryId 1 -CollectionKey ABCD1234
+每个分类保存最近 20 次命令行操作的撤销记录，重启后清空。界面有后续修改时，旧命令行操作不能覆盖撤销。
+
+和界面的关系
+命令行与 Zotero 中的 PaperLoop 底部操作栏共用同一份本机编排数据。
+修改后，当前分类界面会更新；命令行也会读取界面保存的顺序。
+这些编号属于 PaperLoop 编排，不会改写 Word 正文、期刊引用编号或文献元数据。
+已有的 Word 关联信息会保留，Word 引用顺序更新仍使用界面按钮。
+
+自动化使用
+默认输出 JSON；-Table 用于阅读列表。错误返回退出码 1，成功返回 0。
+list 的 revision 可作为后续写入的 -Revision 参数，确保期间没有其他修改。
+没指定 -Revision 时，工具会在写入前读取最新版本；冲突时拒绝覆盖，需要重新查看列表再操作。
+超时不会自动重试写入，请先 list 检查是否已保存。
+
+连接问题
+多个 Zotero 配置文件时，在命令末尾加 -ProfilePath "实际配置文件目录"。
+默认读取 Windows 当前用户的 Zotero 默认配置文件。配置目录通常在 %APPDATA%\Zotero\Zotero\Profiles 下，不是存放文献数据库的数据目录。
+若提示无法连接，请确认 Zotero 正在运行并已重启加载新版插件。
+连接凭据由插件自动写入配置目录中的 paperloop-cli.json，每次启动更新。请勿分享此文件。
+工具只连接本机，不需要安装 Node.js 或额外服务。

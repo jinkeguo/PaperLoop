@@ -127,8 +127,43 @@ Zotero.PaperLoopSidebar = new function () {
 	// The footer already shows the sync state; hide the status line when it would repeat it.
 	function echo() { if (host) el.status.dataset.echo = String(!!el.status.textContent && el.status.textContent === el.draft.textContent); }
 	function draft(text, kind) { if (!host) return; el.draft.textContent = text; el.draft.dataset.state = kind; echo(); }
+	// Only the extension options page can pair or revoke. The sidebar sees a
+	// small display state and can take the user directly to those controls.
+	function renderAgent() {
+		const button=el.agent;
+		if(!button)return;
+		const {phase,expiresAt}=el.agentStatus||{phase:'checking'};
+		const mode=expiresAt&&expiresAt<=Date.now()?'off':phase;
+		const labels={
+			checking:['检查中','Checking'], off:['未开启','Off'],on:['已开启','On'],
+			connecting:['连接中','Connecting'],running:['收藏中','Saving'],login:['等待登录','Sign in'],
+			verification:['等待验证','Verify'],offline:['等待连接','Offline'],check_target:['检查分类','Check folder'],
+			access_denied:['网站拒绝访问','Access denied'],storage_failed:['存储不可用','Storage error'],
+			unavailable:['检查连接','Unavailable']
+		};
+		const label=t(...(labels[mode]||labels.unavailable));
+		const until=mode!=='off'&&expiresAt?new Date(expiresAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}):'';
+		const caption='Agent · '+label+(until&&mode==='on'?' · '+until+t(' 到期',' end'):'');
+		if(button.textContent!==caption)button.textContent=caption;
+		button.dataset.phase=mode;
+		button.title=mode==='off'?t('点击配对并开启 Agent 收藏','Pair and enable Agent collection'):
+			mode==='access_denied'?t('请打开论文页，检查网络和访问权限。恢复访问后可让 Agent 继续原任务。','Open the article and check your network and access rights, then ask Agent to resume the task.'):
+			mode==='storage_failed'?t('请检查浏览器本地存储和配置路径是否可写，再重新加载 PaperLoop 扩展。','Check browser storage and profile folder permissions, then reload the PaperLoop extension.'):
+			t('打开 Agent 收藏设置，查看状态或关闭授权','View status or disconnect Agent');
+		button.setAttribute('aria-label',caption+' · '+button.title);
+	}
+	async function refreshAgent(){
+		if(!host||document.hidden||el.agentPending||!el.agent)return;
+		const view=el;view.agentPending=true;
+		try{
+			const result=await browser.runtime.sendMessage({type:'paperloop-agent-indicator',command:'status'});
+			view.agentStatus=result?.phase?result:{phase:'unavailable'};
+		}catch(_){view.agentStatus={phase:'unavailable'};}
+		finally{view.agentPending=false;if(el===view)renderAgent();}
+	}
 	function render() {
 		if (!host) return;
+		renderAgent();
 		el.title.textContent = state.title || document.title || t('当前网页','Current page');
 		el.meta.textContent = state.translatorLabel || state.translatorName || new URL(state.documentKey).hostname;
 		// Folder icon and chevron come from CSS so the path can ellipsize on its own.
@@ -244,6 +279,7 @@ Zotero.PaperLoopSidebar = new function () {
 	}
 	function tick() {
 		if (!host || !state) return;
+		refreshAgent();
 		if (currentKey() !== state.documentKey) { followURL().catch(Zotero.logError); return; }
 		// A "saving" image seen in the pending list (e.g. saved from another tab)
 		// marks the gallery busy; poll until that save is no longer reported.
@@ -471,6 +507,14 @@ Zotero.PaperLoopSidebar = new function () {
 		.pending{border-bottom:1px solid #e1e6d9;padding:10px 23px;max-height:185px;overflow:auto}.pending-card{display:flex;gap:10px;align-items:center;padding:5px 0}.pending-card img{width:64px;height:50px;object-fit:cover;border-radius:4px;background:#e9eee3}.pending-card p{margin:0 0 3px;font-size:11px;max-height:48px;overflow:auto;overflow-wrap:anywhere}.pending-card button{font-size:10px;color:#507044;padding:3px 6px}.warning{color:#a5614e}.resize{position:absolute;right:2px;bottom:3px;width:16px;height:16px;cursor:nwse-resize;touch-action:none;color:#b2bba8;user-select:none}.mini{height:112px;width:34px;background:#fbfbf7;color:#597451;border:1px solid #dce3d3;border-radius:9px;box-shadow:0 4px 20px #24361c18;writing-mode:vertical-rl;text-align:center;font:13px/32px 'Segoe Print',cursive;cursor:grab;touch-action:none;user-select:none}
 		.viewer{position:absolute;inset:0;background:#fbfbf7f7;padding:15px;display:flex;flex-direction:column;gap:10px;z-index:2}.viewer img{width:100%;height:0;flex:1;object-fit:contain}.viewer div{display:flex;justify-content:space-between;gap:10px}.viewer a,.viewer button{font-size:12px;padding:5px}
 		.notebook-tabs{display:flex;gap:22px;padding:0 23px;border-bottom:1px solid #e6e9df;flex-shrink:0}.notebook-tabs button{position:relative;padding:12px 0 10px;font-size:11px;color:#a0a995;border-radius:0}.notebook-tabs button:hover{background:none;color:#58734c}.notebook-tabs button[aria-selected=true]{color:#4e6c42}.notebook-tabs button[aria-selected=true]:after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:2px;background:#779768;border-radius:3px}.tab-images[data-pending=true]:before{content:'';position:absolute;width:4px;height:4px;border-radius:50%;background:#95a984;right:-8px;top:13px}.panel[data-view=images]>.status{padding:0 23px 12px}.media-empty-hint{white-space:pre-line}
+		.footer .save-info{display:flex;flex:1;flex-direction:column;min-width:0;gap:3px;align-items:flex-start}
+		.footer .save-info .draft{max-width:100%;overflow-wrap:anywhere}
+		.footer .agent-status{display:flex;align-items:center;gap:7px;padding:2px 0;max-width:100%;text-align:left;font:500 11px/1.45 var(--sans);color:var(--text);background:transparent}
+		.footer .agent-status::before{content:'';width:8px;height:8px;flex:none;border-radius:50%;background:#bd7a14}
+		.footer .agent-status::after{content:'›';color:var(--muted)}
+		.footer .agent-status:is([data-phase=off],[data-phase=checking])::before{background:transparent;border:1.3px solid var(--muted)}
+		.footer .agent-status:is([data-phase=on],[data-phase=running])::before{background:#21946c;box-shadow:0 0 0 2px #21946c1a}
+		.footer .agent-status:hover{text-decoration:underline;text-underline-offset:3px}
 		</style><section class="panel" role="region" aria-label="PaperLoop 阅读笔记">
 		<div class="bar"><span class="grip" title="拖动窗口" aria-hidden="true"></span><span class="brand">Paper<b>Loop</b></span><button class="theme-toggle" aria-label="选择整体主题">奶牛猫⌄</button><button class="icon more" aria-label="设置" title="设置">···</button><button class="icon minimize" aria-label="收起" title="收起">−</button><button class="icon close" aria-label="关闭" title="关闭">×</button></div>
 		<div class="context"><img class="theme-photo" alt="" aria-hidden="true"><div class="meta"></div><h2 class="title"></h2><button class="target" title="选择分类"></button></div>
@@ -480,7 +524,7 @@ Zotero.PaperLoopSidebar = new function () {
 		<div class="notebook-tabs" role="tablist" aria-label="笔记与图片"><button class="tab-notes" id="pl-tab-notes" role="tab" aria-controls="pl-notes" aria-selected="true">笔记</button><button class="tab-images" id="pl-tab-images" role="tab" aria-controls="pl-images" aria-selected="false" tabindex="-1">图片 0</button></div>
 		<div class="content" id="pl-notes" role="tabpanel" aria-labelledby="pl-tab-notes"><div class="label" data-zh="阅读笔记" data-en="READING NOTES"></div><div class="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="阅读笔记" spellcheck="false"></div></div>
 		<div class="media-area" id="pl-images" role="tabpanel" aria-labelledby="pl-tab-images" hidden></div>
-		<div class="status" role="status" aria-live="polite"></div><div class="footer"><span class="draft"></span><button class="save"></button></div><div class="resize" title="调整窗口大小">◢</div>
+		<div class="status" role="status" aria-live="polite"></div><div class="footer"><div class="save-info"><span class="draft"></span><button type="button" class="agent-status" aria-live="polite"></button></div><button class="save"></button></div><div class="resize" title="调整窗口大小">◢</div>
 		</section><div class="mini" hidden role="button" tabindex="0" aria-label="展开 PaperLoop"><img class="pet-image" alt="" draggable="false"><i class="mini-mark" aria-hidden="true"></i><span>PaperLoop</span></div>`;
 		for(const name of ['panel','bar','title','meta','target','settings','font','literature','webpage','picker','query','results','conflict','content','editor','status','draft','footer','save','resize','mini','tab-notes','tab-images','media-area'])el[name]=shadow.querySelector('.'+name);
 		const choices=document.createElement('div');choices.innerHTML='<label><span data-zh="整体主题" data-en="Theme"></span><select class="theme" aria-label="整体主题"><optgroup label="小动物 · Animals"><option value="cowcat" data-zh="奶牛猫 · 黑白与粉" data-en="Cow cat · black, white, pink"></option><option value="shiba" data-zh="柴犬 · 赤橙与奶白" data-en="Shiba · orange, cream"></option></optgroup><optgroup label="自然 · Nature"><option value="iris" data-zh="鸢尾 · 紫花与叶绿" data-en="Iris · violet, leaf green"></option><option value="tide" data-zh="潮汐 · 海蓝与落日" data-en="Tide · sea blue, sunset"></option></optgroup><optgroup label="纸张 · Paper"><option value="paper" data-zh="暖纸 · 热茶与书" data-en="Warm paper · tea and a book"></option><option value="sage" data-zh="雾松 · 松枝与麻雀" data-en="Sage · pine and a sparrow"></option><option value="ink" data-zh="墨蓝 · 月亮与猫头鹰" data-en="Ink · moon and an owl"></option></optgroup></select></label><label><span data-zh="插画风格" data-en="Illustration"></span><select class="art" aria-label="插画风格"><option value="ink" data-zh="墨线淡彩" data-en="Ink and wash"></option><option value="watercolor" data-zh="水彩方块拼贴" data-en="Watercolor squares"></option></select></label><label><span data-zh="明暗外观" data-en="Appearance"></span><select class="mode" aria-label="明暗外观"><option value="light" data-zh="浅色" data-en="Light"></option><option value="dark" data-zh="深色" data-en="Dark"></option><option value="auto" data-zh="跟随系统" data-en="System"></option></select></label>';el.settings.prepend(choices);el.theme=shadow.querySelector('.theme');el.mode=shadow.querySelector('.mode');el.art=shadow.querySelector('.art');
@@ -513,6 +557,17 @@ Zotero.PaperLoopSidebar = new function () {
 		for(const view of ['notes','images'])el['tab-'+view].onclick=()=>setView(view);
 		shadow.querySelector('.notebook-tabs').onkeydown=e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();setView(activeView==='notes'?'images':'notes',true);}};
 		const bind=(name,fn)=>shadow.querySelector('.'+name).addEventListener('click',fn);
+		el.agent=shadow.querySelector('.agent-status');
+		bind('agent-status',async e=>{
+			if(!e.isTrusted)return;
+			const view=el;
+			try{
+				const response=await browser.runtime.sendMessage({type:'paperloop-agent-indicator',command:'open'});
+				if(response?.ok)return;
+			}catch(_){}
+			if(el===view)message(t('请打开 PaperLoop 扩展选项，在 General 页管理 Agent 收藏。','Open PaperLoop extension options → General to manage Agent collection.'),'error');
+		});
+		refreshAgent();
 		bind('more',()=>{el.settings.hidden=!el.settings.hidden;el.picker.hidden=true;});
 		bind('theme-toggle',()=>{el.settings.hidden=!el.settings.hidden;el.picker.hidden=true;if(!el.settings.hidden)el.theme.focus();});
 		for(const name of ['theme','mode','art','minimizeMode','pet'])el[name].onchange=()=>{appearance[name]=el[name].value;render();geometry();persistGeometry();};
@@ -716,7 +771,7 @@ Zotero.PaperLoopSidebar = new function () {
 	this.debugSetLanguage = value => {lang=value==='en'?'en':'zh';render();};
 	this.debugDragBy = (dx,dy) => {const r=host.getBoundingClientRect();appearance.left=r.left+dx;appearance.top=r.top+dy;geometry();persistGeometry();};
 	window.addEventListener('pagehide',()=>persist().catch(Zotero.logError));
-	document.addEventListener('visibilitychange',()=>{if(document.hidden)persist().catch(Zotero.logError);else refresh(true);});
+	document.addEventListener('visibilitychange',()=>{if(document.hidden)persist().catch(Zotero.logError);else{refreshAgent();refresh(true);}});
 	window.addEventListener('focus',()=>refresh(true));
 	browser.runtime.onMessage.addListener(messageData=>{
 		if(!messageData||messageData.type!=='paperloop:image-status'||messageData.documentKey!==currentKey())return;

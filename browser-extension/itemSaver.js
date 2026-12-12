@@ -98,23 +98,57 @@ ItemSaver.prototype = {
 			return await this._saveToZotero(items, attachmentCallback, itemsDoneCallback);
 		}
 		catch (e) {
-			if (e.status == 0) {
+			if (e.status == 0 && !this._paperLoop?.agent) {
 				return this._saveToServer(items, attachmentCallback, itemsDoneCallback);
 			}
   			throw e;
 		}
 	},
 	
+	// Keep any translator internals, linked files, pre-existing notes, and
+	// raw URLs with tracking parameters out of the Agent's local save session.
+	_paperLoopAgentMetadata(item) {
+		const copy = {id:Zotero.Utilities.randomString(8), itemType:item.itemType, title:item.title,
+			attachments:[], creators:[], tags:[]};
+		for (const [name, value] of Object.entries(item)) {
+			if (/^[a-zA-Z][a-zA-Z0-9]*$/.test(name) && (typeof value === 'string' || typeof value === 'number')
+					&& (name === 'DOI' || Zotero.ItemFields.getID(name))) copy[name] = String(value);
+		}
+		copy.url = this._paperLoop.articleURL;
+		for (const creator of Array.isArray(item.creators) ? item.creators : []) {
+			if (!creator || typeof creator !== 'object') continue;
+			const author = {};
+			for (const field of ['firstName','lastName','name','creatorType']) {
+				if (typeof creator[field] === 'string') author[field] = creator[field];
+			}
+			if (creator.fieldMode === 1) author.fieldMode = 1;
+			if (author.lastName || author.name || author.firstName) copy.creators.push(author);
+		}
+		for (const tag of Array.isArray(item.tags) ? item.tags : []) {
+			const name = typeof tag === 'string' ? tag : tag?.tag;
+			if (typeof name === 'string' && name.trim()) copy.tags.push({tag:name, type:1});
+		}
+		if (item.attachments?.some(a => a?.mimeType === 'text/html' && a.snapshot !== false)) {
+			copy.attachments.push({title:'Snapshot', mimeType:'text/html', url:copy.url});
+		}
+		return copy;
+	},
+
 	_saveToZotero: async function (items, attachmentCallback, itemsDoneCallback=()=>0) {
+		if (this._paperLoop?.agent) {
+			if (items.length !== 1 || this._baseURI !== document.location.href
+					|| !/^[a-f0-9]{32}$/.test(this._paperLoop.createTicket)) throw new Error('INVALID_JOB');
+			items = [this._paperLoopAgentMetadata(items[0])];
+		}
 		const allItems = items;
 		var payload = {
 			sessionID: this._sessionID,
-			uri: this._baseURI,
+			uri: this._paperLoop?.agent ? this._paperLoop.articleURL : this._baseURI,
 		};
 		const automaticSnapshots = await Zotero.Connector.getPref('automaticSnapshots');
 		const downloadAssociatedFiles = await Zotero.Connector.getPref('downloadAssociatedFiles');
 
-		payload.proxy = this._proxy && this._proxy.toJSON();
+		if (!this._paperLoop?.agent) payload.proxy = this._proxy && this._proxy.toJSON();
 
 		// If saving via a translator on a pdf page, we add that page as an attachment
 		// At time of implementation this only happens for DOI translators
@@ -172,7 +206,7 @@ ItemSaver.prototype = {
 				throw new Error('请先安装并启用 PaperLoop for Zotero 0.5.4，再保存这篇没有 DOI 的文献');
 			}
 			attachPaperLoopResults(resolution.items, resolution.libraryID);
-			await this._paperLoopSupplementExistingPDFs(
+			if (!this._paperLoop.agent) await this._paperLoopSupplementExistingPDFs(
 				allItems,
 				resolution.items || [],
 				attachmentCallback || (() => {})
@@ -196,7 +230,7 @@ ItemSaver.prototype = {
 			// Items without a DOI cannot be re-resolved after saving. Keep the
 			// PaperLoop note in the native item payload for that bounded fallback.
 			for (const item of items) {
-				if (!String(item.DOI || "").trim() && this._paperLoop.note) {
+				if (!this._paperLoop.agent && !String(item.DOI || "").trim() && this._paperLoop.note) {
 					if (!Array.isArray(item.notes)) item.notes = [];
 					item.notes.push({note: this._paperLoop.note});
 				}
@@ -254,12 +288,23 @@ ItemSaver.prototype = {
 			});
 		}
 		
-		await Zotero.Connector.callMethod("saveItems", payload)
-		if (this._paperLoop && this._paperLoop.targetID) {
-			await Zotero.Connector.callMethod("updateSession", {
-				sessionID: this._sessionID,
-				target: this._paperLoop.targetID
+		if (this._paperLoop?.agent) {
+			if (this._baseURI !== document.location.href) throw new Error('PAGE_CHANGED');
+			delete payload.items[0].paperLoop;
+			payload.items[0].attachments = [];
+			await Zotero.Connector.callMethod('paperloop/agent-create', {
+				createTicket:this._paperLoop.createTicket, sessionID:payload.sessionID,
+				uri:payload.uri, items:payload.items
 			});
+		}
+		else {
+			await Zotero.Connector.callMethod("saveItems", payload)
+			if (this._paperLoop && this._paperLoop.targetID) {
+				await Zotero.Connector.callMethod("updateSession", {
+					sessionID: this._sessionID,
+					target: this._paperLoop.targetID
+				});
+			}
 		}
 		if (this._paperLoop) {
 			// Resolve the actual Connector session, not just the DOI. Generic
@@ -299,9 +344,17 @@ ItemSaver.prototype = {
 		Zotero.debug("Translate: Save via Zotero succeeded");
 		Zotero.Messaging.sendMessage("progressWindow.sessionCreated", { sessionID: this._sessionID });
 		
-		const response = await Zotero.Connector.callMethod("getSelectedCollection", {})
-		if (response.filesEditable) {
-			await this.saveAttachmentsToZotero(attachmentCallback);
+		if (this._paperLoop?.agent) {
+			// The worker handles the single publisher PDF after the item's identity
+			// is confirmed. Do not start a resolver, prompt or automated challenge.
+			if (this._singleFile && items[0]?.paperLoop?.filesEditable !== false
+					&& this._baseURI === document.location.href) {
+				await this._executeSingleFile(attachmentCallback);
+			}
+		}
+		else {
+			const response = await Zotero.Connector.callMethod("getSelectedCollection", {})
+			if (response.filesEditable) await this.saveAttachmentsToZotero(attachmentCallback);
 		}
 
 		return allItems;
@@ -391,6 +444,7 @@ ItemSaver.prototype = {
 			finally {
 				clearTimeout(timer);
 			}
+			if (this._paperLoop?.agent && this._baseURI !== document.location.href) return;
 			data.url = this._items[0].url || document.location.href;
 			data.title = this._snapshotAttachment.title;
 			await Zotero.Connector.saveSingleFile({

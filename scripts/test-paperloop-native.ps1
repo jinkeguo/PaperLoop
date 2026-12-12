@@ -1,5 +1,7 @@
-param([string]$ZoteroPath = 'C:/Program Files/Zotero/zotero.exe', [string]$Package = '', [ValidateRange(1,600)][int]$ReportTimeoutSeconds=180)
+param([string]$ZoteroPath = 'C:/Program Files/Zotero/zotero.exe', [string]$Package = '', [ValidateRange(1,600)][int]$ReportTimeoutSeconds=180, [switch]$AgentE2E, [switch]$AgentLive)
 $ErrorActionPreference = 'Stop'
+if($AgentLive -and $AgentE2E){throw 'Choose either controlled or live publisher tests'}
+$useBrowser=$AgentE2E -or $AgentLive
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $nativeVersion=(Get-Content -LiteralPath (Join-Path $repo 'zotero-plugin/manifest.json') -Raw | ConvertFrom-Json).version
@@ -7,6 +9,12 @@ if(!$Package){$Package="paperloop-release/PaperLoop-for-Zotero-$nativeVersion.xp
 $packagePath=[IO.Path]::GetFullPath((Join-Path $repo $Package))
 $packageSHA256=(Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash
 $root = Join-Path $repo ('paperloop-release/paperloop-native-test-'+[guid]::NewGuid().ToString())
+if($useBrowser){
+    $browserVersion=(Get-Content -LiteralPath (Join-Path $repo 'browser-extension/manifest.json') -Raw | ConvertFrom-Json).version
+    $browserZip=Join-Path (Split-Path $packagePath -Parent) "PaperLoop-Browser-Extension-$browserVersion.zip"
+    [IO.Compression.ZipFile]::ExtractToDirectory($browserZip,(Join-Path $root 'browser-extension'))
+    Write-Output ('Isolated Edge extension SHA256: '+(Get-FileHash -LiteralPath $browserZip).Hash)
+}
 $profile = Join-Path $root 'profile'
 $data = Join-Path $root 'data'
 $extensions = Join-Path $profile 'extensions'
@@ -16,7 +24,10 @@ $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
 $listener.Start();$testPort=$listener.LocalEndpoint.Port;$listener.Stop()
 $prefs = @(
     ('user_pref("extensions.zotero.httpServer.port", '+$testPort+');'),
+    ('user_pref("extensions.zotero.paperloop.test.cliScript", '+(ConvertTo-Json (Join-Path $repo 'scripts/test-paperloop-cli-native.ps1') -Compress)+');'),
     'user_pref("extensions.zotero.httpServer.enabled", true);',
+    ('user_pref("extensions.zotero.paperloop.test.agentE2E", '+($useBrowser.ToString().ToLowerInvariant())+');'),
+    'user_pref("extensions.zotero.downloadAssociatedFiles", true);',
     'user_pref("extensions.zotero.automaticScraperUpdates", false);',
     'user_pref("app.update.auto", false);',
     'user_pref("extensions.zotero.dataDir", '+(ConvertTo-Json $data -Compress)+');',
@@ -41,9 +52,19 @@ try {
 } finally {$zip.Dispose();$stream.Dispose()}
 # Each host extracts bundled styles/translators into TEMP/Zotero at first run.
 # Sharing it between isolated hosts can delete another host's in-flight files.
-$process=Start-Process -FilePath $ZoteroPath -ArgumentList @('-no-remote','-profile',('"'+$profile+'"'),'-ZoteroDebugText') -Environment @{TEMP=$taskTempPath;TMP=$taskTempPath} -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $root 'stdout.log') -RedirectStandardError (Join-Path $root 'stderr.log')
+$process=Start-Process -FilePath $ZoteroPath -ArgumentList @('-no-remote','-profile',('"'+$profile+'"')) -Environment @{TEMP=$taskTempPath;TMP=$taskTempPath} -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $root 'stdout.log') -RedirectStandardError (Join-Path $root 'stderr.log')
 Write-Output "Isolated test root: $root; PID: $($process.Id); HTTP port: $testPort; XPI SHA256: $packageSHA256"
 try {
+    if ($useBrowser) {
+        $readyPath=Join-Path $root 'agent-ready.json'
+        $watch=[Diagnostics.Stopwatch]::StartNew()
+        while (!(Test-Path -LiteralPath $readyPath) -and !(Test-Path -LiteralPath (Join-Path $root 'report.json')) -and $watch.Elapsed.TotalSeconds -lt 100) {Start-Sleep -Milliseconds 300}
+        if (Test-Path -LiteralPath $readyPath) {
+            $driver=if($AgentLive){'scripts/test-paperloop-agent-live.cjs'}else{'scripts/test-paperloop-agent-e2e.cjs'}
+            & node (Join-Path $repo $driver) $root
+            if ($LASTEXITCODE -ne 0 -and !(Test-Path -LiteralPath (Join-Path $root 'agent-e2e.json'))) {throw 'Agent test driver failed to write a result'}
+        }
+    }
     $result=& (Join-Path $PSScriptRoot 'wait-paperloop-native-report.ps1') -ReportPath (Join-Path $root 'report.json') -ExpectedPackageSHA256 $packageSHA256 -TimeoutSeconds $ReportTimeoutSeconds
     $result | ConvertTo-Json -Depth 8
 }catch {

@@ -750,6 +750,9 @@ Zotero.Connector_Browser = new function() {
 		var isPDF = tabInfo.isPDF;
 		var translators = tabInfo.translators;
 		_showPaperLoopAction(tab);
+		if (globalThis.PaperLoopAgentUI && !tab.incognito) {
+			browser.contextMenus.create({ id:'paperloop-agent-options', title:'Agent 收藏 · 配对与管理', contexts:['action'] });
+		}
 		
 		browser.contextMenus.create({
 			id: 'paperloop-save-image', title: '添加图片到 PaperLoop', contexts: ['image'],
@@ -844,6 +847,7 @@ Zotero.Connector_Browser = new function() {
 	
 	async function _handleContextMenuClick(info, tab) {
 		const id = info.menuItemId;
+		if (id === 'paperloop-agent-options') return globalThis.PaperLoopAgentUI?.openOptions();
 		if (id.startsWith("zotero-context-menu-copy-unproxied")) {
 			// Request permissions before other async actions otherwise
 			// it's not treated like we do it within a gesture
@@ -915,6 +919,10 @@ Zotero.Connector_Browser = new function() {
 		browser.action.enable(tabID);
 	}
 
+	function _paperLoopBadge(tab) {
+		if (!tab.incognito && globalThis.PaperLoopAgentUI) return globalThis.PaperLoopAgentUI.badge();
+		return {text:'P',color:'#4F6EA6',title:'PaperLoop：打开/收起文献侧栏'};
+	}
 	function _showPaperLoopAction(tab) {
 		browser.action.setIcon({
 			tabId: tab.id,
@@ -924,9 +932,10 @@ Zotero.Connector_Browser = new function() {
 				48: 'images/treeitem-webpage-gray@48px.png'
 			}
 		});
-		browser.action.setBadgeBackgroundColor({tabId: tab.id, color: '#4F6EA6'});
-		browser.action.setBadgeText({tabId: tab.id, text: 'P'});
-		browser.action.setTitle({tabId: tab.id, title: 'PaperLoop：打开/收起文献侧栏'});
+		const {text,color,title} = _paperLoopBadge(tab);
+		browser.action.setBadgeBackgroundColor({tabId: tab.id, color});
+		browser.action.setBadgeText({tabId: tab.id, text});
+		browser.action.setTitle({tabId: tab.id, title});
 		browser.action.enable(tab.id);
 	}
 
@@ -1254,6 +1263,7 @@ Zotero.Connector_Browser = new function() {
 
 	function _paperLoopDetectionError(tabInfo) {
 		switch (tabInfo.paperLoopDetection?.status) {
+			case 'access-denied': return 'ScienceDirect 暂时拒绝访问。请确认论文页可以正常阅读后再保存，草稿已保留。';
 			case 'verification': return '知网正在进行安全验证，请完成验证并回到文献详情页后保存';
 			case 'missing-metadata': return '知网页面缺少文献信息，请等待加载或刷新详情页后保存；草稿已保留';
 			case 'loading': return '文献信息仍在加载，请稍后再保存；草稿已保留';
@@ -1562,14 +1572,15 @@ Zotero.Connector_Browser = new function() {
 
 	async function _paperLoopSetActionError(tab, message=null) {
 		try {
-			await browser.action.setBadgeText({tabId: tab.id, text: message ? '!' : 'P'});
+			const {text,color,title} = _paperLoopBadge(tab);
+			await browser.action.setBadgeText({tabId: tab.id, text: message ? '!' : text});
 			if (message) {
 				await browser.action.setBadgeBackgroundColor({tabId: tab.id, color: '#C62828'});
 				await browser.action.setTitle({tabId: tab.id, title: `PaperLoop：${message}`});
 			}
 			else {
-				await browser.action.setBadgeBackgroundColor({tabId: tab.id, color: '#4F6EA6'});
-				await browser.action.setTitle({tabId: tab.id, title: 'PaperLoop：打开/收起文献侧栏'});
+				await browser.action.setBadgeBackgroundColor({tabId: tab.id, color});
+				await browser.action.setTitle({tabId: tab.id, title});
 			}
 		}
 		catch (e) {
@@ -1781,6 +1792,28 @@ Zotero.Connector_Browser = new function() {
 		await browser.storage.local.set({[PAPERLOOP_TARGET_KEY]: targetID});
 		return {ok: true, target};
 	};
+
+	// Worker-only helpers. These are deliberately not RPC methods available to
+	// injected pages. Manual and agent saves share the same per-tab mutex.
+	globalThis.PaperLoopAgentBrowser = Object.freeze({
+		ensure: _paperLoopEnsureContentScript,
+		async targets() {
+			return _paperLoopCollectionTargets(await Zotero.Connector.callMethod('getSelectedCollection', {}));
+		},
+		readLink: _paperLoopReadLink,
+		writeLink: _paperLoopWriteLink,
+		documentKey: _paperLoopDocumentKey,
+		snapshot: _paperLoopSupplementSnapshot,
+		async withSaveLock(tab, run) {
+			if (_paperLoopSavesInFlight.has(tab.id)) return {state:'uncertain', reason:'SAVE_UNCONFIRMED'};
+			const pending = Promise.resolve().then(run);
+			_paperLoopSavesInFlight.set(tab.id, pending);
+			try { return await pending; }
+			finally {
+				if (_paperLoopSavesInFlight.get(tab.id) === pending) _paperLoopSavesInFlight.delete(tab.id);
+			}
+		}
+	});
 
 	this.paperLoopAppendThought = async function(payload={}, tab, frameId) {
 		if (!tab || frameId !== 0) {

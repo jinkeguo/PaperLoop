@@ -38,6 +38,38 @@
 			</div>
 		</div>
 		<div id="content-general" class="content">
+			<section class="group paperloop-agent" id="paperloop-agent" aria-labelledby="paperloop-agent-title">
+				<div class="agent-head">
+					<h2 id="paperloop-agent-title">PaperLoop · Agent 收藏</h2>
+					<span id="paperloop-agent-status" role="status">正在检查状态…</span>
+				</div>
+				<p id="paperloop-agent-feedback" role="status" hidden></p>
+				<div id="paperloop-agent-setup" hidden>
+					<p id="paperloop-agent-instructions">复制配对码后，请在 <strong>5 分钟内</strong>粘贴到下方，点击「配对并开启」。</p>
+					<form id="paperloop-agent-form" autocomplete="off">
+						<input id="paperloop-agent-code" type="text" placeholder="8 位配对码" aria-label="一次性配对码" aria-describedby="paperloop-agent-instructions" maxlength="8" autocomplete="off" spellcheck="false" required />
+						<button type="submit" id="paperloop-agent-connect">配对并开启</button>
+					</form>
+					<p class="agent-hint">还没有配对码？在 Zotero 选中分类，点击「工具 → PaperLoop · Agent 收藏授权」。</p>
+				</div>
+				<div id="paperloop-agent-session" hidden>
+					<div class="agent-details">
+						<div>默认分类 <bdi id="paperloop-agent-collection"></bdi></div>
+						<strong id="paperloop-agent-expiry"></strong>
+					</div>
+					<details id="paperloop-agent-targets" hidden>
+						<summary id="paperloop-agent-target-count"></summary>
+						<ul id="paperloop-agent-target-list"></ul>
+					</details>
+					<p class="agent-hint">在 Zotero 选中其他分类，再点击「Agent 收藏授权」即可添加，无需重新配对。</p>
+					<p id="paperloop-agent-guidance"></p>
+					<div class="agent-actions">
+						<button id="paperloop-agent-disconnect" type="button" aria-describedby="paperloop-agent-close-hint" hidden>关闭授权</button>
+						<span id="paperloop-agent-close-hint">关闭选项页后授权仍有效。关闭授权会清除本次任务，保留已存文献。</span>
+					</div>
+				</div>
+				<p id="paperloop-agent-scope" class="agent-hint">本机 Agent 仅可将知网和 ScienceDirect 文献保存到已授权分类。最长开启 4 小时，重启 Zotero 后自动关闭。</p>
+			</section>
 			<div class="group">
 				<div class="group-title">Zotero Status</div>
 				<div class="group-content" id="client-status"></div>
@@ -153,6 +185,7 @@
 		<script type="text/javascript" src="../inject/modalPrompt_inject.js"></script>
 		<script type="text/javascript" src="../i18n.js"></script>
 		<script type="text/javascript" src="preferences.js"></script>
+		<script type="text/javascript" src="paperloop-agent-settings.js"></script>
 		
 	</body>
 </html>

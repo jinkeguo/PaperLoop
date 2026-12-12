@@ -1,0 +1,82 @@
+async function testWorkbench(win,item,check,root){
+ const board=Zotero.PaperLoopWorkbench;check(!!board,'workbench loaded from packaged XPI');
+ const ns='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+ const wrap=s=>`<w:document xmlns:w="${ns}"><w:body>${s}</w:body></w:document>`;
+ const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+ const citation=JSON.stringify({citationItems:[{uris:[Zotero.URI.getItemURI(item)],itemData:{title:'Test article'}}]});
+ const instruction=' ADDIN ZOTERO_ITEM CSL_CITATION '+citation;
+ const simple=`<w:fldSimple w:instr="${esc(instruction)}"><w:r><w:t>[1]</w:t></w:r></w:fldSimple>`;
+ const complex=`<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>${esc(instruction.slice(0,25))}</w:instrText></w:r><w:r><w:instrText>${esc(instruction.slice(25))}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>[1]</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+ const xml=wrap('<w:p>'+complex+simple+'<w:del>'+simple+'</w:del></w:p>');
+ const parsed=board.parseXML(xml,win.DOMParser);check(parsed.length===2,'DOCX split field instructions and simple fields parsed; deleted citations skipped');
+ let rejected=0;for(const bad of [wrap('<w:p/>'),wrap('<w:fldSimple w:instr=" ADDIN ZOTERO_ITEM CSL_CITATION {broken}"/>'),'<invalid>'])try{board.parseXML(bad,win.DOMParser);}catch(_){rejected++;}
+ check(rejected===3,'empty, corrupt and malformed Word data reject instead of clearing order');
+ const resolved=await board.resolve(parsed,item.libraryID);check(resolved.found.length===1&&resolved.found[0].count===2&&resolved.found[0].citation===1,'real Zotero URI resolves and repeated citations deduplicate');
+ check((await board.resolve(parsed,item.libraryID+99999)).found.length===0,'Word matching cannot cross selected library');
+ const second=new Zotero.Item('journalArticle');second.libraryID=item.libraryID;second.setField('title','Uncited board fixture');second.setCollections(item.getCollections());await second.saveTx();
+ const original={rows:[{id:board.identity(second),key:second.key,libraryID:second.libraryID,title:'Uncited',excluded:false},{id:board.identity(item),key:item.key,libraryID:item.libraryID,title:'Cited',excluded:true}]};
+ const merged=board.merge(original,resolved,'test.docx');check(merged.rows[1].excluded&&merged.rows[1].citation===1&&merged.rows[0].citation===null,'Word update preserves gray state and uncited items');
+ board.move(merged.rows,merged.rows[1].id,merged.rows[0].id);check(merged.rows[0].id===board.identity(item),'manual move changes saved order');
+ const isolatedPref='paperloop.workbench.v1.isolated';board.save(isolatedPref,merged);check(board.load(isolatedPref).rows[0].excluded,'order and gray state survive preference reload');
+ const zipFile=root.clone();zipFile.append('workbench-fixture.docx');const zip=Cc['@mozilla.org/zipwriter;1'].createInstance(Ci.nsIZipWriter);zip.open(zipFile,0x04|0x08|0x20);
+ try{const data=new TextEncoder().encode(xml);const stream=Cc['@mozilla.org/io/arraybuffer-input-stream;1'].createInstance(Ci.nsIArrayBufferInputStream);stream.setData(data.buffer,0,data.length);zip.addEntryStream('word/document.xml',Date.now()*1000,Ci.nsIZipWriter.COMPRESSION_DEFAULT,stream,false);}finally{zip.close();}
+ check(board.readDocx(zipFile.path,win).length===2,'actual DOCX ZIP read uses native archive and XML APIs');
+ board.attach(win);check(board.windows.get(win)?.isConnected,'Tools menu entry attached in real Zotero');
+ const pane=win.ZoteroPane;
+ await pane.collectionsView.selectByID('C'+item.getCollections()[0]);
+ await pane.itemsView.waitForLoad();await pane.selectItem(item.id);board.open(win);
+ const controller=board.controllers.get(win);check(!!controller,'inline controller attached');
+ const idle=async()=>{for(let i=0;i<200&&(controller.busy||controller.syncing);i++)await Zotero.Promise.delay(20);await Zotero.Promise.delay(40);};
+ await idle();await controller.sync(true);
+ const panel=controller.root,click=async action=>{controller.buttons[action].click();await idle();};
+ check(panel.isConnected&&panel.parentElement===win.document.getElementById('zotero-items-pane-container'),'bottom-bar board mounted inside native middle pane, not a dialog');
+ if(panel.querySelectorAll('[data-id]').length!==2)throw new Error('Unexpected board rows '+JSON.stringify({pref:controller.pref,visible:controller.visible.size,items:controller.items.size,rows:panel.querySelectorAll('[data-id]').length,selected:(pane.getCollectionTreeRows?.()??[pane.getCollectionTreeRow?.()]).map(row=>row?.id),view:(pane.itemsView.collectionTreeRows??[pane.itemsView.collectionTreeRow]).map(row=>row?.id),status:controller.status.textContent}));
+ check(panel.querySelectorAll('[data-id]').length===2,'current collection papers appear without adding selected items');
+ check(controller.native.hidden&&panel.getBoundingClientRect().height>150,'inline list replaces only native middle list while enabled');
+ check(controller.native.getBoundingClientRect().height===0,'native list actually releases layout space while hidden: '+JSON.stringify({native:controller.native.getBoundingClientRect().toJSON(),display:win.getComputedStyle(controller.native).display}));
+ check(panel.querySelector('.pl-num').textContent==='01','active papers have visible numbering');
+ controller.select(board.identity(second));await click('up');
+ check(panel.querySelector('[data-id]').dataset.id===board.identity(second),'bottom up button reorders current collection');
+ controller.list.dispatchEvent(new win.KeyboardEvent('keydown',{key:'ArrowDown',altKey:true,bubbles:true}));await idle();
+ check(panel.querySelector('[data-id]').dataset.id===board.identity(item),'Alt down reorders inline list');
+ check(win.document.activeElement===controller.list,'keyboard sorting retains list focus');
+ const source=panel.querySelector('[data-id="'+board.identity(second)+'"]'),target=panel.querySelector('[data-id="'+board.identity(item)+'"]');
+ const a=source.getBoundingClientRect(),b=target.getBoundingClientRect();
+ // Synthetic pointer events exercise production whole-row handlers; physical drag is separately covered by the HTML prototype.
+ controller.drag={id:board.identity(second),x:a.x+50,y:a.y+12,pointer:99,pref:controller.pref,started:true};
+ controller.pointerMove({clientX:b.x+50,clientY:b.y+2,preventDefault(){}});
+ check(target.classList.contains('pl-before'),'whole-row drag shows insertion indicator '+JSON.stringify({source:{x:a.x,y:a.y,w:a.width,h:a.height},target:{x:b.x,y:b.y,w:b.width,h:b.height},hit:win.document.elementFromPoint(b.x+50,b.y+2)?.outerHTML?.slice(0,250),root:panel.getBoundingClientRect().toJSON()}));
+ controller.pointerUp({pointerId:99});await idle();
+ check(panel.querySelector('[data-id]').dataset.id===board.identity(second),'whole-row drop applies insertion order');
+ controller.select(board.identity(second));await click('gray');check(panel.querySelector('.pl-gray')&&controller.state.rows.find(r=>r.id===board.identity(second)).excluded,'gray state is saved without deleting item');
+ check(!second.deleted&&second.getCollections().includes(pane.getSelectedCollection().id),'gray does not alter native item membership');
+ await click('undo');check(!panel.querySelector('.pl-gray'),'undo restores active row');
+ await click('mode');check(!controller.native.hidden&&!controller.enabled,'ending arrangement restores native tree');
+ await click('mode');check(controller.native.hidden&&panel.querySelectorAll('[data-id]').length===2,'re-entering retains papers and order');
+ const pref=controller.pref,stored=board.load(pref);stored.word={path:zipFile.path,at:new Date().toISOString(),unknown:[]};board.save(pref,stored);await controller.sync(true);
+ await click('word');check(panel.querySelector('[data-id]').dataset.id===board.identity(item)&&panel.textContent.includes('首次引用 1'),'Word button reads real DOCX and sorts current collection');
+ check(panel.querySelectorAll('[data-id]').length===2&&panel.textContent.includes('未引用'),'uncited items remain in list');
+ controller.filters.uncited.click();
+ check(panel.querySelectorAll('[data-id]').length===1&&panel.querySelector('.pl-num').textContent==='02','uncited view preserves the collection number');
+ controller.filters.cited.click();
+ check(panel.querySelectorAll('[data-id]').length===1&&panel.querySelector('.pl-num').textContent==='01','cited view filters to first citation');
+ controller.select(board.identity(item));await click('gray');controller.filters.gray.click();
+ check(panel.querySelector('.pl-gray')?.textContent.includes('仍引用')&&controller.filters.gray.counter.textContent==='1','gray view keeps the Word reference');
+ controller.select(board.identity(item));await click('gray');controller.filters.all.click();
+ check(panel.querySelectorAll('[data-id]').length===2&&controller.filters.cited.counter.textContent==='1','restore returns paper to cited set');
+ await pane.itemsView.setFilter('search','Uncited board fixture');await controller.sync(true);
+ check(panel.querySelectorAll('[data-id]').length===1&&board.load(pref).rows.length===2,'search filters display without removing saved papers');
+ await pane.itemsView.setFilter('search','');await controller.sync(true);
+ check(panel.querySelectorAll('[data-id]').length===2,'clearing search restores both papers');
+ const other=new Zotero.Collection();other.libraryID=item.libraryID;other.name='Other inline project';await other.saveTx();
+ await pane.collectionsView.selectByID('C'+other.id);await pane.itemsView.waitForLoad();await controller.sync(true);
+ check(controller.pref!==pref&&panel.querySelectorAll('[data-id]').length===0,'collection switching isolates order and empty state');
+ await pane.collectionsView.selectByID('C'+item.getCollections()[0]);await pane.itemsView.waitForLoad();await controller.sync(true);
+ check(controller.pref===pref&&panel.querySelectorAll('[data-id]').length===2,'returning to collection retains its rows');
+ // An external-window edit must not be overwritten by an in-flight action.
+ const external=board.load(pref);external.rows[0].excluded=true;board.save(pref,external);let conflict=false;try{controller.persist(controller.state);}catch(_){conflict=true;}
+ check(conflict,'concurrent preference update refuses stale overwrite');await controller.sync(true);
+ board.detach(win);check(!panel.isConnected&&!controller.native.hidden,'detach restores native view and removes bottom bar');
+ board.attach(win);const again=board.controllers.get(win);for(let i=0;i<100&&again.syncing;i++)await Zotero.Promise.delay(20);await again.sync(true);
+ check(again.state.rows.some(r=>r.excluded)&&win.document.querySelectorAll('#paperloop-inline-board').length===1,'reattach restores gray state without duplicate panels');
+}

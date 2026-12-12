@@ -4,6 +4,72 @@ body {
 	background-color: #b7bfcb;
 }
 
+.group.paperloop-agent {
+	font:14px/1.6 system-ui, "Microsoft YaHei", sans-serif;
+	color:#223543;
+	background:#fbfcfd;
+	padding:16px 18px;
+	border:1px solid #92a3af;
+	border-radius:10px;
+	scroll-margin-top:10px;
+	overflow-wrap:anywhere;
+}
+.paperloop-agent [hidden] {display:none!important}
+.paperloop-agent .agent-head, .paperloop-agent form, .paperloop-agent .agent-details, .paperloop-agent .agent-actions {
+	display:flex;
+	align-items:center;
+	flex-wrap:wrap;
+	gap:8px 12px;
+}
+.paperloop-agent h2 {font-size:16px;line-height:1.5;margin:0}
+.paperloop-agent p {margin:10px 0}
+.paperloop-agent .agent-hint, #paperloop-agent-close-hint {font-size:13px;color:#506271;margin:0}
+#paperloop-agent-status {
+	display:inline-flex;
+	align-items:center;
+	gap:7px;
+	padding:3px 10px;
+	border-radius:16px;
+	font-size:13px;
+	font-weight:600;
+	color:#425565;
+	background:#e9eef3;
+}
+#paperloop-agent-status::before {content:"";flex:0 0 7px;height:7px;border-radius:50%;background:currentColor}
+#paperloop-agent-status[data-mode="on"] {background:#dff3e9;color:#126046}
+#paperloop-agent-status[data-mode="attention"] {background:#fff0d9;color:#824008}
+#paperloop-agent-feedback {font-size:14px;font-weight:600;color:#126046}
+#paperloop-agent-feedback[data-mode="attention"] {color:#93440e}
+.paperloop-agent form {margin:12px 0}
+.paperloop-agent input, .paperloop-agent button {
+	box-sizing:border-box;
+	font:inherit;
+	padding:7px 14px;
+	border-radius:7px;
+	border:1px solid #8ca3b1;
+	max-width:100%;
+	margin:0;
+}
+.paperloop-agent input {width:166px;min-width:0;letter-spacing:3px;text-align:center;-webkit-text-security:disc}
+.paperloop-agent input::placeholder {color:#667580;letter-spacing:1px;-webkit-text-security:none}
+.paperloop-agent button {background:#284958;color:white;border-color:#284958;font-weight:600;cursor:pointer}
+.paperloop-agent button:hover {background:#153644}
+.paperloop-agent button:disabled {opacity:.6;cursor:wait}
+.paperloop-agent :focus-visible {outline:2px solid #286e92;outline-offset:3px}
+.paperloop-agent .agent-details {margin-top:12px;gap:4px 18px}
+#paperloop-agent-collection {font-weight:600}
+#paperloop-agent-expiry {color:#38576e;font-variant-numeric:tabular-nums}
+#paperloop-agent-targets {margin:6px 0}
+#paperloop-agent-target-count {color:#265979;cursor:pointer;width:fit-content;font-weight:600}
+#paperloop-agent-target-list {margin:6px 0 0;padding:6px 12px 6px 28px;max-height:128px;overflow:auto;background:#edf3f7;border-radius:6px}
+#paperloop-agent-target-list li {padding:2px 0;unicode-bidi:plaintext}
+#paperloop-agent-target-list strong {margin-left:8px;font-size:12px;color:#38576e}
+#paperloop-agent-session .agent-hint {margin:6px 0 0}
+#paperloop-agent-disconnect {background:#fff;border-color:#d1aaa5;color:#943127}
+#paperloop-agent-disconnect:hover {background:#fff0ed;border-color:#a6493d}
+#paperloop-agent-close-hint {flex:1 1 240px}
+#paperloop-agent-scope {padding-top:10px;margin-top:12px;border-top:1px solid #dfe6eb}
+
 #panes {
 	margin-top: 32px;
 	position: absolute;
