@@ -2,7 +2,7 @@
 
 ## 中文
 
-本版包含浏览器扩展 **0.3.46** 和 Zotero 插件 **0.5.14**。浏览器使用 Microsoft Edge 验证。Zotero 7–10 的实测版本见 [兼容性记录](COMPATIBILITY.md)。
+本版包含浏览器扩展 **0.3.47** 和 Zotero 插件 **0.5.15**。浏览器使用 Microsoft Edge 验证。Zotero 7–10 的实测版本见 [兼容性记录](COMPATIBILITY.md)。
 
 主题与宠物：点击顶部主题名切换配色。在设置里选择“缩小后 → 浏览器宠物”，再点击标题栏的“−”，即可变成奶牛猫或柴犬。拖动宠物改变位置，单击或按 Enter 恢复笔记。可单独指定宠物，或改回“简洁书签”。系统启用“减少动态效果”时，宠物保持静止。宠物只在网页内显示，不会出现在 Windows 桌面或浏览器设置页。
 
@@ -11,8 +11,8 @@
 ### 首次安装
 
 1. 从 [Release](https://github.com/jinkeguo/PaperLoop/releases/latest) 下载完整分享包，或使用本包中的浏览器扩展和 Zotero XPI。
-2. 打开 Zotero 的插件管理器，点击齿轮，选择“从文件安装插件”，安装 `PaperLoop-for-Zotero-0.5.14.xpi`，然后重启。
-3. 解压 `PaperLoop-Browser-Extension-0.3.46.zip`。如使用完整分享包，选择其中已解压的 `browser-extension` 文件夹。
+2. 打开 Zotero 的插件管理器，点击齿轮，选择“从文件安装插件”，安装 `PaperLoop-for-Zotero-0.5.15.xpi`，然后重启。
+3. 解压 `PaperLoop-Browser-Extension-0.3.47.zip`。如使用完整分享包，选择其中已解压的 `browser-extension` 文件夹。
 4. 在 Edge 的 `edge://extensions` 或 Chrome 的 `chrome://extensions` 开启开发者模式，选择“加载解压缩的扩展”，打开直接包含 `manifest.json` 的文件夹。
 5. 允许 PaperLoop 访问待用网页。若同时安装了官方 Zotero Connector，先停用其中一个，避免重复注入。
 
@@ -25,17 +25,20 @@
 
 ### 用本机 Agent 收藏文献
 
-1. 在 Zotero 左侧选择可写分类。点击 PaperLoop 栏的 **Agent → 开始配对**，复制八位配对码并确认。也可从“工具 → PaperLoop · Agent 收藏授权”进入。
-2. 在已登录学校账号的浏览器打开普通网页。在 PaperLoop 侧栏点击 **Agent · 未开启**，五分钟内粘贴配对码并点 **配对并开启**。看到“已开启 · 等待任务”后，保持两端运行。
-3. 把包里的 `给Agent的操作说明.txt` 和知网或 ScienceDirect 论文详情链接交给能在这台电脑上运行 PowerShell 的 Agent。可以说“请将这篇论文收藏到综述选材，下载可用的 PDF，告诉我题录和全文各自是否保存成功。”
-4. 点 **任务概览** 查看本次授权的任务统计。遇到登录或验证，在浏览器中完成后让 Agent 继续原任务。“仅题录”表示条目已保存，尚未确认 PDF。网站的全文访问权限仍然适用。
-5. 选中同一文库的其他分类，点击状态栏的 **管理授权** 可以添加分类或设置默认分类。用完选择 **关闭授权**。授权最长四小时，重启 Zotero 后需要重新配对。
+1. 在平常访问机构资源的 Edge 或 Chrome 打开一篇文献。打开 Zotero 的 **Agent 菜单**，选择一个可写分类。多选时在 Zotero 左侧按住 Ctrl 选择同一文库中的分类。
+2. 核对浏览器名称和标识，点击 **连接 Edge** 或 **连接 Chrome**。默认 **仅本次使用**，退出 Zotero 后断开。选择 **记住浏览器** 可在下次启动时自动重连。两端菜单都可以切换中英文。
+3. 看到“浏览器已连接”后，把分享包中的 `给Agent的操作说明.txt` 和论文详情链接交给能在本机运行 PowerShell 的 Agent。例如“请把这篇论文收藏到综述选材，下载可获取的 PDF，告诉我题录和全文各自是否保存成功。”
+4. 支持技能的 Agent 可直接使用包内的 `paperloop-collect` 文件夹。把整个文件夹放到 Agent 的技能目录，或让它读取其中的 `SKILL.md`。只给普通 Agent 使用时，提供同目录的中文说明和脚本即可。
+5. 打开任一端的 **Agent 菜单** 查看最近两次任务。题录、PDF 和快照分别记录。普通提取失败时插件最多刷新一次。若仍失败，请打开原文检查。遇到登录或验证时，先处理其他站点，待该浏览器恢复访问后再继续原任务。
+6. 在 Zotero 菜单中添加其他分类。两端都能单独开关分类、设为默认、暂停收藏或断开连接。关掉最后一个分类会等待你重新开启。关闭分类会停止该分类待办，已经开始写入的条目应先核对。
 
-常规笔记无需配对。请把账号、密码、Cookie 和配对码留在本机，勿将它们发给 Agent。使用说明见完整包中的 `Agent-使用说明.txt`。
+支持知网论文详情、ScienceDirect 的 PII 文章页、ACS Publications 新版期刊文章页和 arXiv 数字编号的摘要页。请提供原站论文链接。检索列表、单独 DOI、PDF 直链与改写域名的代理页无法直接提交。知网页面可使用扩展内提供的原版 CNKI 和 CNKI Refer，无需手动替换 Translator。
+
+若没有发现浏览器，先确认两端都更新了，打开普通网页并等候片刻。也可在 Zotero 选择 **使用配对码**，在浏览器侧栏的 Agent 菜单中输入八位配对码，五分钟内有效。手动保存与笔记无需连接 Agent。账号、密码、Cookie 和配对码请留在本机。
 
 ### 在 Zotero 编排文献
 
-选中一个分类，点击 **开启编排**。拖动文献整行或按 Alt + ↑ / ↓ 调整顺序。灰置后文献暂停编号，仍留在原分类。通过 **已灰置** 筛选，选中文献后点击 **恢复** 即可重新编号。**结束编排** 返回 Zotero 原生列表。
+选中一个分类，点击 **开启编排**。拖动文献整行或按 Alt + ↑ / ↓ 调整顺序。灰置后文献暂停编号，仍留在原分类。通过 **已灰置** 筛选，选中文献后点击 **恢复** 即可重新编号。**原生列表** 返回 Zotero 原生列表。
 
 点击 **关联 Word**，选择保留 Zotero 引文字段的已保存 `.docx`。按正文首次引用顺序排列后，可单独查看未引用文献。修改论文后先保存，再点 **按 Word 更新**。编排保存在本机，Word 文件内容保持原样。列表编号与期刊引文格式可能不同。
 
@@ -49,7 +52,7 @@
 
 ## English
 
-Current versions: browser extension **0.3.46**, Zotero plugin **0.5.14**. Browser checks use Microsoft Edge; see [compatibility coverage](COMPATIBILITY.md) for tested Zotero 7–10 versions.
+Current versions: browser extension **0.3.47**, Zotero plugin **0.5.15**. Browser checks use Microsoft Edge; see [compatibility coverage](COMPATIBILITY.md) for tested Zotero 7–10 versions.
 
 Themes and pets: click the theme name to change colors. In settings, select “When minimized → Browser pet”, then click the header's “−”. Drag the cat or Shiba to move it; click or press Enter to reopen your notes. Choose a pet independently or switch back to the bookmark ribbon. Pets stay still when the system requests reduced motion. They appear inside webpages, not on the Windows desktop or browser settings pages.
 
@@ -58,8 +61,8 @@ Update both components when upgrading from the previous public release. Download
 ### First installation
 
 1. Download the complete share package from the [latest release](https://github.com/jinkeguo/PaperLoop/releases/latest), or use the browser extension and Zotero XPI included in this package.
-2. Open Zotero's Plugins manager, select “Install Plugin From File” from the gear menu, choose `PaperLoop-for-Zotero-0.5.14.xpi`, and restart Zotero.
-3. Extract `PaperLoop-Browser-Extension-0.3.46.zip`. If using the complete share package, select its already extracted `browser-extension` folder.
+2. Open Zotero's Plugins manager, select “Install Plugin From File” from the gear menu, choose `PaperLoop-for-Zotero-0.5.15.xpi`, and restart Zotero.
+3. Extract `PaperLoop-Browser-Extension-0.3.47.zip`. If using the complete share package, select its already extracted `browser-extension` folder.
 4. Enable developer mode at `edge://extensions` or `chrome://extensions`, select “Load unpacked,” and choose the folder containing `manifest.json`.
 5. Allow site access. If the official Zotero Connector is also installed, disable one of the two extensions to avoid duplicate injection.
 
@@ -69,28 +72,34 @@ Save current edits, back up the existing browser extension directory, and replac
 
 ### Collect with a local agent
 
-1. Select a writable collection in Zotero. Choose **Agent → 开始配对** in the PaperLoop bar, copy the eight-character code and confirm. The Tools menu also offers **PaperLoop · Agent 收藏授权**.
-2. Open an ordinary page in the browser you use for institutional access. In the PaperLoop sidebar click **Agent · 未开启**, paste the code within five minutes and click **配对并开启**. Keep both apps running.
-3. Give your local agent the article link and access to the extracted scripts. Use a CNKI article at `kns.cnki.net` or `kns8.cnki.net`, or a ScienceDirect article with a PII. Search results and standalone DOI or PDF links are unsupported.
-4. Select **任务概览** to check the current session. Finish sign-in or verification in the paired browser and ask the agent to resume the same job. Only a `saved` result with `hasPDF: true` confirms full text. A `metadata_only` result means the citation was saved.
-5. To add a collection in the same library, select it in Zotero and click **管理授权**. Use **关闭授权** to disconnect. Pairing lasts up to four hours and ends when Zotero restarts.
+1. Open an article in the Edge or Chrome profile you use for institutional access. In Zotero’s **Agent menu**, choose a writable collection. To choose several, Ctrl-click collections in the same library in Zotero’s left pane.
+2. Check the browser name and identifier, then click **Connect Edge** or **Connect Chrome**. **This session** ends when Zotero quits. Select **Remember** to reconnect on the next launch. Both menus offer Chinese and English.
+3. Give an agent that can run PowerShell on this computer the article link and the commands below. Use a CNKI article page, a ScienceDirect PII page, a current ACS Publications journal article page or an arXiv abstract with a numeric identifier. Search pages, DOI-only requests, direct PDF links and proxy hostnames are unsupported.
+4. Open the **Agent menu** in either app to see the two most recent jobs. Finish sign-in or verification in the same browser and ask the agent to resume. Check for `saved` and `hasPDF: true` before reporting a local PDF. The snapshot flag is separate.
+5. Add more collections in Zotero. In either menu you can switch individual collections on or off, set a default, pause collection or disconnect. Turning off a collection stops its pending jobs. Check any write already in progress. If you turn off all collections, the browser stays connected.
+
+If your browser does not appear, update both components and open a regular webpage. The optional **Use a code** action in Zotero provides an eight-character code valid for five minutes. Enter it through the sidebar’s Agent menu. PaperLoop includes the original CNKI and CNKI Refer translators for CNKI article detection.
 
 Run the following commands separately in Windows PowerShell from the extracted folder. First check that `enabled`, `paired` and `connected` are true. Replace the URL and collection key with your own. Omit `-CollectionKey` to use the default. Query an existing job by its returned ID. Use `resume` only after resolving a pause.
 
 ```powershell
 .\paperloop-agent.ps1 status
-.\paperloop-agent.ps1 collect -Url 'https://www.sciencedirect.com/science/article/pii/S0957417424010339' -CollectionKey ABCD1234 -WaitSeconds 90
+.\paperloop-agent.ps1 collect -Url 'https://www.sciencedirect.com/science/article/pii/S0957417424010339' -CollectionKey ABCD1234 -Quick
 .\paperloop-agent.ps1 job -JobID 'REPLACE_WITH_JOB_ID'
-.\paperloop-agent.ps1 resume -JobID 'REPLACE_WITH_JOB_ID' -WaitSeconds 90
+.\paperloop-agent.ps1 resume -JobID 'REPLACE_WITH_JOB_ID' -Quick
 ```
+
+Agents that support skills can load the bundled `paperloop-collect` folder. Other agents can read `SKILL.md` and call the PowerShell client directly. The Agent-only ZIP assumes both plugins are installed.
+
+`-Quick` gives the local client eight seconds to submit and poll. An unfinished job stays queued or running. A site blocked by another job returns `blockedBy` immediately. For a temporary detection failure, collect can load the article once more before writing. When `nextAction` is `ask_user`, report the failure and continue elsewhere. Keep the original job ID for any requested recovery.
 
 Pairing is optional for manual note-taking. Keep sign-in credentials, cookies, pairing codes and local connection files private.
 
 ### Arrange references in Zotero
 
-Choose a collection and click **开启编排**. Drag rows or press Alt + ↑ / ↓ to reorder. Use **灰置** to leave a paper out of the numbering and **恢复** to bring it back. **结束编排** restores the native list.
+Choose a collection and click **Reorder**. Drag rows or press Alt + ↑ / ↓ to reorder. Use **Exclude** to leave a paper out of the numbering and **Restore** to bring it back. **Zotero list** restores the native list.
 
-Choose **关联 Word** to read a saved `.docx` with Zotero fields. Sort by the first citation in the main text and filter uncited papers. After editing, save your document and click **按 Word 更新**. The order is local. PaperLoop leaves the Word file unchanged.
+Choose **Link Word** to read a saved `.docx` with Zotero fields. Sort by the first citation in the main text and filter uncited papers. After editing, save your document and click **Refresh order**. The order is local. PaperLoop leaves the Word file unchanged.
 
 ### Use
 

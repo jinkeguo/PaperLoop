@@ -8,7 +8,7 @@ var PaperLoopWorkbenchAPI = {
   const file=Services.dirsvc.get('ProfD',Ci.nsIFile).clone();file.append('paperloop-cli.json');
   this.discoveryPath=file.path;
   const port=Number(Zotero.Prefs.get('httpServer.port')||23119);
-  await IOUtils.writeJSON(file.path,{protocol:1,pluginVersion:'0.5.14',host:'127.0.0.1',port,path:this.path,token:this.token},{tmpPath:file.path+'.tmp'});
+  await IOUtils.writeJSON(file.path,{protocol:1,pluginVersion:'0.5.15',host:'127.0.0.1',port,path:this.path,token:this.token},{tmpPath:file.path+'.tmp'});
   file.permissions=0o600;
   PaperLoopZoteroCompat.registerEndpoint(this.path,this.Endpoint);
  },
@@ -62,7 +62,7 @@ var PaperLoopWorkbenchAPI = {
  async dispatch(data,token=this.token){
   if(typeof data!=='object'||Array.isArray(data)||JSON.stringify(data).length>256*1024)this.fail(400,'INVALID_REQUEST','请求格式或大小无效');
   const agent=typeof PaperLoopAgent!=='undefined'&&PaperLoopAgent?.registered ? PaperLoopAgent : null;
-  if(data.action==='status')return {ok:true,protocol:1,pluginVersion:'0.5.14',zoteroVersion:Zotero.version,actions:['targets','list','move','reorder','gray','restore','undo',...(agent?agent.actions:[])]};
+  if(data.action==='status')return {ok:true,protocol:1,pluginVersion:'0.5.15',zoteroVersion:Zotero.version,actions:['targets','list','move','reorder','gray','restore','undo',...(agent?agent.actions:[])]};
   if(agent && agent.actions.includes(data.action))return agent.command(data);
   if(data.action==='targets')return this.targets();
   if(!['list','move','reorder','gray','restore','undo'].includes(data.action))this.fail(400,'UNKNOWN_ACTION','未知操作');

@@ -1,21 +1,23 @@
 # Zotero compatibility / 兼容性
 
-Browser 0.3.46 · Native plugin 0.5.14
+Browser 0.3.47 · Native plugin 0.5.15
 
 ## Runtime coverage
 
-| Windows x64 host | Native checks passed | Agent integration |
+| Windows x64 host | Native checks on the initial 0.5.15 build | Final integration |
 | --- | ---: | --- |
-| Zotero 7.0.32 | 119 | Native bridge |
-| Zotero 8.0.4 | 119 | Native bridge |
-| Zotero 9.0.6 | 119 | Native bridge |
-| Zotero 10.0.10 | 119 | Native bridge and 49 isolated Edge integration checks |
+| Zotero 7.0.32 | 119 | — |
+| Zotero 8.0.4 | 119 | — |
+| Zotero 9.0.6 | 119 | — |
+| Zotero 10.0.10 | 119 | 53 checks in isolated Edge and Zotero |
 
-Each host loaded the same 0.5.14 XPI in a disposable library. The native checks include DOCX reading, filtering, drag order, gray and restore, CLI changes, authorization and note saving. The Edge integration uses controlled publisher pages. See [0.3.46 validation](validation/v0.3.46.md).
+The native checks cover DOCX reading, filtering, drag order, exclusion and restoration, CLI changes, authorization and note saving. The final browser and native packages were tested together on Zotero 10 using controlled publisher pages. [Full validation](validation/v0.3.47.md)
 
-四个版本使用同一份安装包和隔离文库。浏览器与 Zotero 完整联测使用 Zotero 10.0.10 和受控论文页。真实网站的结果受登录状态、全文权限和网页变化影响。
+四个版本均使用隔离文库完成早期构建检查。最终安装包在 Zotero 10 与 Edge 联测，覆盖刷新重试、权限提示、去重和本地 PDF。真实网站的登录和全文权限因机构而异。
 
 ## Earlier releases
+
+[Browser 0.3.46 and native plugin 0.5.14](validation/v0.3.46.md) passed 119 native checks on each of the four hosts above and 49 integration checks on Zotero 10.
 
 Browser 0.3.41 passed 196 isolated Edge UI/save checks, 19 command-line regression files and three real MV3 message-routing checks. Native plugin 0.5.7 remains unchanged; this update does not rerun publisher acceptance or the four-version native runtime matrix. See [0.3.41 review and validation](validation/v0.3.41.md).
 

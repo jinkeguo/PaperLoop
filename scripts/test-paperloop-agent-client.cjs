@@ -35,6 +35,7 @@ const server = http.createServer((req, res) => {
             received.push(payload);
             assert.ok(pending.length, 'Unexpected request or retry');
             const step = pending.shift();
+            if (step.hang) return; // Expiry must not produce a second write.
             if (step.drop) { req.socket.destroy(); return; }
             res.writeHead(step.httpStatus || 200, step.headers || headers);
             res.end(typeof step.result === 'string' ? step.result : JSON.stringify(step.result));
@@ -136,6 +137,43 @@ async function main() {
     assert.equal(reply.waitTimedOut,true);
     assert.equal(reply.state,'queued');
     assert.ok(received.every(item => item.action === 'collection-job'));
+    assert.equal(reply.nextAction, 'check_job');
+    assert.ok(Number.isSafeInteger(reply.elapsedMs) && reply.elapsedMs >= 900);
+    const blocker = crypto.randomBytes(16).toString('hex');
+    const blocked = {...waiting,blockedBy:blocker,blockedReason:'verification_required'};
+    reply = await run(['job','-JobID',jobID,'-Quick'],[{result:{...waiting,state:'unrecognized',reason:'NO_TRANSLATOR',retried:true}}],2);
+    assert.equal(reply.nextAction,'ask_user');
+    assert.equal(received.length,1);
+    const start = Date.now();
+    reply = await run(['collect','-Url',url,'-WaitSeconds','90'], [{result:blocked}],2);
+    assert.equal(reply.state,'queued');
+    assert.equal(reply.blockedBy,blocker);
+    assert.equal(reply.nextAction,'handle_blocker');
+    assert.equal(reply.waitTimedOut,undefined);
+    assert.equal(received.length,1);
+    console.log('Queued behind verification, 90s poll limit: '+received.length+' call, '+reply.elapsedMs+' ms in client, '+(Date.now()-start)+' ms incl. PowerShell');
+    reply = await run(['job','-JobID',jobID,'-Quick'], [{result:waiting},{result:{...blocked,blockedReason:'login_required'}}],2);
+    assert.equal(reply.nextAction,'handle_blocker');
+    assert.equal(reply.blockedReason,'login_required');
+    assert.equal(reply.waitTimedOut,undefined);
+    assert.deepEqual(received.map(x => x.action),['collection-job','collection-job']);
+    for (const bad of [{blockedBy:jobID},{blockedReason:'running'},{state:'running'},{blockedBy:'invalid'}]) {
+        assert.equal((await run(['job','-JobID',jobID,'-Quick'],[{result:{...blocked,...bad}}],1)).error,'INVALID_RESPONSE');
+    }
+    reply = await run(['save-page','-Url',url,'-Quick'],[{result:page},{result:{...page,state:'saved',hasPDF:true}}]);
+    assert.equal(reply.nextAction,'done');
+    assert.deepEqual(received.map(x => x.action),['collect','collection-job']);
+    reply = await run(['job','-JobID',jobID,'-Quick'],[{result:{...waiting,state:'verification_required',hasSnapshot:true,itemKey:'ABCD1234',hasPDF:false}}],2);
+    assert.equal(reply.nextAction,'verify_in_browser');
+    assert.equal(reply.itemKey,'ABCD1234');
+    assert.equal(received.length,1);
+    assert.equal((await run(['job','-JobID',jobID],[{result:{...saved,hasPDF:'false'}}],1)).error,'INVALID_RESPONSE');
+    assert.equal((await run(['job','-JobID',jobID],[{result:{...waiting,state:'uncertain'}}],2)).nextAction,'check_library');
+    reply = await run(['collect','-Url',url,'-Quick','-RequestID',requestID],[{hang:true}],1);
+    assert.equal(reply.error,'REQUEST_TIMEOUT');
+    assert.equal(reply.requestID,requestID);
+    assert.equal(received.length,1);
+    assert.ok(reply.elapsedMs >= 7400 && reply.elapsedMs < 14000);
     reply = await run(['resume','-JobID',jobID,'-WaitSeconds','10'],
         [{result:{...waiting,state:'verification_required'}}], 2);
     assert.equal(reply.state, 'verification_required');
@@ -144,6 +182,7 @@ async function main() {
     assert.deepEqual(received,[{action:'collection-cancel',jobID,requestID:reply.requestID}]);
     reply = await run(['job','-JobID',jobID], [{result:{...waiting,state:'metadata_only'}}]);
     assert.equal(reply.state,'metadata_only');
+    assert.equal(reply.nextAction,'check_pdf');
     reply = await run(['collect','-Url',url], [{httpStatus:403,result:{ok:false,error:'FORBIDDEN',message:'授权已关闭'}}], 1);
     assert.equal(reply.httpStatus,403);
     assert.equal(reply.message,'授权已关闭');
@@ -160,7 +199,7 @@ async function main() {
     assert.equal(reply.error,'INVALID_RESPONSE');
     reply = await run(['status'], [{httpStatus:302,headers:{location:'http://127.0.0.1:'+config.port+'/wrong'},result:''}], 1);
     assert.equal(reply.httpStatus,302);
-    for (const args of [['job','-JobID','invalid'], ['collect','-Url',url,'-LibraryId','99'],
+    for (const args of [['status','-Quick'],['collect','-Url',url,'-Quick','-WaitSeconds','8'],['job','-JobID','invalid'], ['collect','-Url',url,'-LibraryId','99'],
         ['status','-CollectionKey','ABCD1234'], ['job','-JobID',jobID,'-CollectionKey','ABCD1234'],
         ['resume','-JobID',jobID,'-CollectionKey','ABCD1234'], ['cancel','-JobID',jobID,'-CollectionKey','ABCD1234'],
         ['collect','-Url',url,'-CollectionKey','ABCD123'], ['collect','-Url',url,'-CollectionKey','ABCD12345'],

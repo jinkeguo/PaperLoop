@@ -10,6 +10,8 @@ async function runTests(addonData) {
   if(!/^paperloop-native-test-[a-f0-9-]+$/.test(root.leafName)||profile.leafName!=='profile'
     ||normalize(Zotero.DataDirectory.dir)!==normalize(root.path+'/data'))return;
   const result={ok:false,host:Zotero.version,tests:[]};
+  const first=root.clone();first.append('reconnect-first.json');
+  const restart=Zotero.Prefs.get('paperloop.test.agentReconnect')?(first.exists()?2:1):0;
   let editor;
   const check=(value,label)=>{if(!value)throw new Error(label);result.tests.push(label);};
   try {
@@ -39,7 +41,12 @@ async function runTests(addonData) {
       check(!!Zotero.getActiveZoteroPane()?.collectionsView?.itemTreeView,'Zotero 7 collection and item views ready');
     }
     const lib=Zotero.Libraries.userLibraryID,target='L'+lib;
-    const collection=new Zotero.Collection();collection.libraryID=lib;collection.name='Isolated fallback collection';await collection.saveTx();
+    if(restart){
+      Services.scriptloader.loadSubScript(addonData.rootURI+'agent-tests.js');
+      await testAgentRestart(Zotero.getMainWindow(),lib,check,root,profile,restart);
+      result.ok=true;
+    }else{
+    const collection=new Zotero.Collection();collection.libraryID=lib;collection.name=Zotero.Prefs.get('paperloop.test.agentLive')?'语言模型':'Isolated fallback collection';await collection.saveTx();
     const targetID='C'+collection.id;
     if(Zotero.Prefs.get('paperloop.test.agentE2E')){
       Services.scriptloader.loadSubScript(addonData.rootURI+'agent-tests.js');
@@ -142,9 +149,10 @@ async function runTests(addonData) {
     await testAgentBridge(win,collection,check,root,profile,false);
     result.ok=true;
     }
+    }
   }catch(error){result.error=String(error)+'\n'+(error.stack||'');Zotero.logError(error);}
   try{editor?.remove();}catch(_){}
-  result.passed=result.tests.length;const reportFile=root.clone();reportFile.append('report.json');await IOUtils.writeJSON(reportFile.path,result);
+  result.passed=result.tests.length;const reportFile=root.clone();reportFile.append(restart===1?'reconnect-first.json':'report.json');await IOUtils.writeJSON(reportFile.path,result);
   if(normalize(Zotero.DataDirectory.dir)===normalize(root.path+'/data'))Services.startup.quit(Services.startup.eForceQuit);
 }
 function shutdown(){}function install(){}function uninstall(){}

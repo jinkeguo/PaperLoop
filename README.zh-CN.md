@@ -6,40 +6,49 @@
 
 ## 本次更新
 
-浏览器扩展 **0.3.46** · Zotero 插件 **0.5.14**
+浏览器扩展 **0.3.47** · Zotero 插件 **0.5.15**
 
-- 配对常用浏览器后，把知网或 ScienceDirect 论文链接交给本机 Agent，即可提取题录并保存到指定的 Zotero 分类。
-- Agent 会自动下载可访问的 PDF。已有文献缺少全文时，会补存到原条目。
-- 遇到机构登录或网站验证时，任务会暂停。在浏览器完成验证后，让 Agent 继续即可。
+把论文链接交给 AI Agent，PaperLoop 会在浏览器中提取题录，将可获取的 PDF 存入指定分类。打开 Agent 菜单，就能看到哪些论文已保存全文。
 
-[更新说明](docs/releases/v0.3.46.md) · [Agent 使用指南](cli/Agent-使用说明.txt) · [提供给本机 Agent 的操作说明](cli/给Agent的操作说明.txt)
+在 Zotero 里连接一次，可选择记住浏览器。分类可以单独开关，浏览器侧栏和 Zotero 菜单都能切换中英文。
+
+[更新说明](docs/releases/v0.3.47.md) · [Agent 使用指南](cli/Agent-使用说明.txt) · [交给 Agent 的操作说明](cli/给Agent的操作说明.txt) · [Agent 技能包](https://github.com/jinkeguo/PaperLoop/releases/download/v0.3.47/PaperLoop-0.3.47-Agent.zip)
 
 ## 下载与安装
 
-1. 下载[完整分享包](https://github.com/jinkeguo/PaperLoop/releases/download/v0.3.46/PaperLoop-0.3.46-Share.zip)（含 Agent 脚本与说明），也可以分别下载[浏览器扩展 0.3.46](https://github.com/jinkeguo/PaperLoop/releases/download/v0.3.46/PaperLoop-Browser-Extension-0.3.46.zip)和 [Zotero 插件 0.5.14](https://github.com/jinkeguo/PaperLoop/releases/download/v0.3.46/PaperLoop-for-Zotero-0.5.14.xpi)。
+1. 下载[完整分享包](https://github.com/jinkeguo/PaperLoop/releases/download/v0.3.47/PaperLoop-0.3.47-Share.zip)（含 Agent 脚本与说明），也可以分别下载[浏览器扩展 0.3.47](https://github.com/jinkeguo/PaperLoop/releases/download/v0.3.47/PaperLoop-Browser-Extension-0.3.47.zip)和 [Zotero 插件 0.5.15](https://github.com/jinkeguo/PaperLoop/releases/download/v0.3.47/PaperLoop-for-Zotero-0.5.15.xpi)。
 2. 在 Zotero 插件管理器中从文件安装 XPI，重启 Zotero。
 3. 从完整分享包中找到 `browser-extension` 文件夹，或解压单独下载的浏览器 ZIP。进入 Edge/Chrome 扩展管理页，开启开发者模式，加载包含 `manifest.json` 的文件夹。
 
-已有 PaperLoop？保留原浏览器扩展目录，用新版文件覆盖后重新加载扩展，并刷新网页。Zotero 插件若不是 0.5.14，请一并更新。
+已有 PaperLoop？保留原浏览器扩展目录，用新版文件覆盖后重新加载扩展，并刷新网页。Zotero 插件若不是 0.5.15，请一并更新。
 
 [安装与更新指南](docs/INSTALLATION.md) · [最新发布](https://github.com/jinkeguo/PaperLoop/releases/latest)
 
 ### 用 Agent 收藏第一篇论文
 
-在 Zotero 里选中分类，点击 **Agent → 开始配对**。打开普通网页的 PaperLoop 侧栏，点击 **Agent · 未开启**，粘贴配对码并开启。把完整分享包中的 `给Agent的操作说明.txt` 和论文详情链接交给能在本机运行 PowerShell 的 Agent。
+1. 打开已登录机构账号的浏览器，在 Zotero 的 **Agent 菜单** 选好分类，点击 **连接 Edge** 或 **连接 Chrome**。默认仅本次使用。常用电脑可以选 **记住浏览器**。
+2. 将论文详情链接和分享包里的 [操作说明](cli/给Agent的操作说明.txt) 交给能在本机运行 PowerShell 的 Agent。例如
 
-> 请把这篇论文存入「综述选材」，下载可访问的 PDF，并告诉我全文是否已经入库。
+   > 把这篇论文存入「综述选材」，下载可访问的 PDF，告诉我题录和全文是否都已入库。
+
+3. 在 Zotero 或浏览器侧栏的 **Agent 菜单** 查看结果。若网站要求登录或验证，在浏览器完成后让 Agent 继续原任务。
 
 ## 界面预览
 
-在 Zotero 文献列表中查看 Agent 任务、筛选 Word 引文、拖动调整顺序。以下预览使用示例文献。
+下图记录了本机 Agent 从 arXiv 收藏两篇论文的实际过程。打开 Zotero 条目，可以看到下载的 PDF 与网页快照。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/paperloop-0.5.14-workbench-dark.png">
-  <img src="docs/assets/paperloop-0.5.14-workbench-light.png" width="790" alt="PaperLoop 的 Agent 任务概览与文献编排">
-</picture>
+<img src="docs/assets/agent-0347-article.png" width="810" alt="Edge 中的论文详情和 PaperLoop 侧栏">
 
-奶牛猫主题的浏览器实际界面截图，使用独立演示内容。
+<p>
+  <img src="docs/assets/agent-0347-browser.png" width="240" alt="浏览器菜单显示两篇文献已有全文">
+  <img src="docs/assets/agent-0347-running.png" width="550" alt="Zotero 显示 Agent 的提取进度">
+</p>
+
+<img src="docs/assets/agent-0347-library.png" width="810" alt="Zotero 文库中的 PDF 和快照">
+
+[测试记录](docs/validation/v0.3.47.md) · [截图来源](docs/assets/SCREENSHOTS.md)
+
+### 奶牛猫主题
 
 | 浅色主题 | 深色主题 | 图片收藏 |
 | --- | --- | --- |
@@ -48,8 +57,8 @@
 ## 源码与开发
 
 - [`cli/`](cli) 提供本机 Agent 收藏和文献编排命令。
-- [`browser-extension/`](browser-extension)：当前可直接加载的浏览器代码和本地素材，版本 0.3.46。
-- [`zotero-plugin/`](zotero-plugin)：当前 Zotero 插件源码，版本 0.5.14。
+- [`browser-extension/`](browser-extension)：当前可直接加载的浏览器代码和本地素材，版本 0.3.47。
+- [`zotero-plugin/`](zotero-plugin)：当前 Zotero 插件源码，版本 0.5.15。
 - [构建与测试](docs/BUILD_AND_TEST.md)：本次版本的打包方法与回归检查。
 - 原有 `src/`、`lib/`、`paperloop-zotero-bridge/` 和上游构建脚本作为 0.3.11 历史开发基线保留，不是当前版本的发布入口。
 

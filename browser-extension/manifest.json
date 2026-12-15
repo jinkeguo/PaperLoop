@@ -1,7 +1,7 @@
 {
   "name": "PaperLoop for Zotero Connector",
   "manifest_version": 3,
-	"version": "0.3.46",
+	"version": "0.3.47",
   "description": "Keep a per-paper reading sidebar and save trusted Zotero references with PaperLoop thought notes",
   "default_locale": "en",
   "action": {

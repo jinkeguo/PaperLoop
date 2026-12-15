@@ -13,11 +13,11 @@ var PaperLoopAgent = {
   PaperLoopZoteroCompat.registerEndpoint(this.path,this.Endpoint);
   PaperLoopZoteroCompat.registerEndpoint(this.createPath,this.CreateEndpoint);
   Zotero.PaperLoopAgent=this;
-  this.registered=true;
+  this.registered=true;this.starting=this.restore();
   for(const win of Zotero.getMainWindows?.()||[]) this.attach(win);
  },
  unregister() {
-  this.registered=false;this.revoke('disabled');
+  this.registered=false;this.session=null;this.candidates.clear();this.inactivePhase='disabled';
   if(Zotero.PaperLoopAgent===this)delete Zotero.PaperLoopAgent;
   for(const win of [...this.menus.keys()]) this.detach(win);
   PaperLoopZoteroCompat.unregisterEndpoint(this.path,this.Endpoint);
@@ -50,7 +50,7 @@ var PaperLoopAgent = {
  clock(ms,seconds=false){
   const d=new Date(ms),now=new Date(Date.now());
   const parts=[d.getHours(),d.getMinutes()];if(seconds)parts.push(d.getSeconds());
-  return (d.toDateString()===now.toDateString()?'':'明天 ')+parts.map(n=>String(n).padStart(2,'0')).join(':');
+  return (d.toDateString()===now.toDateString()?'':(d.getMonth()+1)+'/'+d.getDate()+' ')+parts.map(n=>String(n).padStart(2,'0')).join(':');
  },
  status(s){
   const connected=!!s?.publicKey&&Date.now()-s.lastSeen<90000;
@@ -61,11 +61,18 @@ var PaperLoopAgent = {
   const waiting=jobs.find(j=>['login_required','verification_required'].includes(j.state))?.state||
    (s?.jobs.get(s.lastClaimedJobID)?.state==='access_denied'?'access_denied':null);
   const phase=!s?this.inactivePhase:!s.publicKey?'pairing':
-   jobs.some(j=>j.state==='running')?'running':!connected?'offline':waiting||'ready';
-  return {phase,connected,waiting,pairingExpiresAt:phase==='pairing'?new Date(s.codeUntil).toISOString():null};
+   jobs.some(j=>j.state==='running')?'running':s.paused||!s.collectionKey?'paused':!connected?'offline':waiting||'ready';
+  return {phase,connected,waiting,paused:!!s?.paused,idle:!!s&&!s.collectionKey,mode:s?.mode||null,pairingExpiresAt:phase==='pairing'?new Date(s.codeUntil).toISOString():null};
  },
  describe(s){
   const {phase}=this.status(s);
+  if(Zotero.Prefs?.get('paperloop.language')==='en'){
+   if(!s)return {text:{expired:'Code expired',disconnected:'Disconnected'}[phase]||'Connect a browser'};
+   const states={ready:'Ready',pairing:'Waiting for code',offline:'Waiting for browser',running:'Saving',
+    login_required:'Sign-in required',paused:'Paused',verification_required:'Verification required',access_denied:'Access denied'};
+   return {text:[states[phase],s.collectionName,s.mode==='remember'?'Remembered':'This session'].filter(Boolean).join(' · '),
+    hint:'Manage collections in the Agent menu.',action:'Manage',attention:!['ready','running'].includes(phase)};
+  }
   if(!s)return {text:{expired:'已过期 · 重新配对',disconnected:'已关闭 · 重新配对'}[phase]||'未开启 · 开始配对'};
   const name=Array.from(s.collectionName);
   const short=name.length>20?name.slice(0,19).join('')+'…':s.collectionName;
@@ -74,17 +81,17 @@ var PaperLoopAgent = {
    const left=Math.max(0,Math.ceil((s.codeUntil-Date.now())/1000));
    const time=Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
    return {text:'等待配对 · 剩余 '+time+' · '+target,action:'查看配对码',attention:true,
-    hint:'请在浏览器 PaperLoop 侧栏点「Agent · 未开启」，粘贴配对码后点「配对并开启」。'};
+    hint:'请在浏览器 PaperLoop 侧栏点「Agent · 未开启 → 使用配对码」，粘贴后点「连接」。'};
   }
-  const state={ready:'等待任务',running:'正在收藏',offline:'等待浏览器连接',
+  const state={paused:'已暂停',ready:'等待任务',running:'正在收藏',offline:'等待浏览器连接',
    login_required:'等待网站登录',verification_required:'等待网站验证',access_denied:'网站拒绝访问'}[phase];
-  const hint={ready:'现在可以让本机 Agent 收藏知网或 ScienceDirect 文献。',
+  const hint={paused:'在 Agent 菜单中恢复收藏或开启一个分类。',ready:'可以让本机 Agent 收藏知网、ScienceDirect、ACS 或 arXiv 文献。',
    running:'浏览器正在处理文献，请保持浏览器和 Zotero 打开。',
    offline:'请打开已配对的浏览器，检查 PaperLoop 扩展是否启用。',
    login_required:'请在已配对的浏览器完成机构登录，再让 Agent 继续原任务。',
    verification_required:'请在已配对的浏览器完成网站验证，再让 Agent 继续原任务。',
    access_denied:'请在已配对的浏览器打开论文页，检查网络和访问权限。恢复访问后可让 Agent 继续原任务。'}[phase];
-  return {text:'已开启 · '+state+' · '+target+' · '+this.clock(s.expiresAt)+' 到期',
+  return {text:'已开启 · '+state+' · '+target+' · '+(s.mode==='remember'?'已记住浏览器':'本次 Zotero 使用期间'),
    action:'管理授权',attention:!['ready','running'].includes(phase),hint};
  },
  refresh(only){
@@ -94,7 +101,7 @@ var PaperLoopAgent = {
    if(only&&only!==win)continue;
    try{
     if(win.closed){this.detach(win);continue;}
-    const label='PaperLoop · Agent 收藏授权 · '+view.text+'…';
+    const label=(Zotero.Prefs?.get('paperloop.language')==='en'?'PaperLoop · Agent · ':'PaperLoop · Agent 收藏授权 · ')+view.text+'…';
     if(ui.node.getAttribute('label')!==label)ui.node.setAttribute('label',label);
     if(!s){this.removeStatus(win,ui);continue;}
     if(ui.timer===null)ui.timer=win.setInterval(ui.show,1000);
@@ -150,6 +157,8 @@ var PaperLoopAgent = {
   return null;
  },
  configure(win) {
+  const controller=Zotero.PaperLoopWorkbench?.controllers?.get(win);
+  if(controller?.openAgent){controller.openAgent();return;}
   const active=this.active(),selected=this.selectedCollections(win);
   const action=active&&this.selectionAction(active,selected);
   const hint=action?.hint||'在左侧选择同一文库的其他分类，再点状态栏即可添加分类或设为默认。';
@@ -168,19 +177,142 @@ var PaperLoopAgent = {
   const s=active||this.begin(selected[0],selected.slice(1));
   const value={value:s.code},checked={value:false};
   const accepted=Services.prompt.prompt(win,'PaperLoop · 等待浏览器配对',
-   '复制下方配对码，点「确定」。配对码将在 '+this.clock(s.codeUntil,true)+' 过期。\n\n打开普通网页的 PaperLoop 侧栏，点左下角「Agent · 未开启」，粘贴配对码并点「配对并开启」。也可以右键扩展图标，点「Agent 收藏 · 配对与管理」。\n\n'+this.scopeText(s)+'\n'+hint+'\n\n配对后仅能收藏知网和 ScienceDirect 文献，授权截至 '+this.clock(s.expiresAt)+'。点文献列表上方的 Agent 状态栏管理或关闭授权。点「取消」停止配对。',
+   '复制下方配对码，点「确定」。配对码将在 '+this.clock(s.codeUntil,true)+' 过期。\n\n打开普通网页的 PaperLoop 侧栏，点左下角「Agent · 未开启 → 使用配对码」，粘贴后点「连接」。也可以右键扩展图标，点「PaperLoop · Agent 菜单」。\n\n'+this.scopeText(s)+'\n'+hint+'\n\n连接有效至退出 Zotero。点文献列表上方的 Agent 状态栏管理或关闭授权。点「取消」停止配对。',
    value,action?.label||null,checked);
   if(!accepted && this.session===s)this.revoke();
   if(accepted&&checked.value&&action?.collections)this.include(s,action.collections,!!action.makeDefault);
  },
- begin(collection,extras=[]) {
-  if(!this.registered||!PaperLoopWorkbenchAPI.token) this.fail(503,'AGENT_UNAVAILABLE','本机接口尚未启动');
-  const s={libraryID:collection.libraryID,collectionKey:collection.key,collectionName:collection.name,
-   targetID:'C'+collection.id,expiresAt:Date.now()+4*3600000,code:this.random(4).toUpperCase(),
-   codeUntil:Date.now()+300000,attempts:0,lastSeen:0,jobs:new Map(),requests:new Map(),nonces:new Map()};
-  s.grants=new Map();
+ // A signed announcement can only advertise a browser. Permission to write
+ // starts with an explicit choice in Zotero, bound to this key and origin.
+ trustPref:'paperloop.agent.trust.v1', candidates:new Map(),
+ validOrigin(value){return typeof value==='string'&&/^chrome-extension:\/\/[a-p]{32}$/.test(value);},
+ identity(origin,jwk){
+  if(!this.validOrigin(origin)||!jwk||![jwk.x,jwk.y].every(v=>typeof v==='string'&&/^[\w-]{43}$/.test(v)))
+   this.fail(400,'BAD_PUBLIC_KEY','无法验证浏览器');
+  return PaperLoopWorkbenchAPI.digest([origin,jwk.x,jwk.y].join('|'));
+ },
+ async importKey({x,y}){
+  return Zotero.getMainWindow().crypto.subtle.importKey('jwk',
+   {kty:'EC',crv:'P-256',x,y},{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+ },
+ availableBrowsers(){
+  for(const [id,entry] of this.candidates)if(Date.now()-entry.lastSeen>75000)this.candidates.delete(id);
+  return [...this.candidates.values()].map(({id,browser})=>({id,browser}));
+ },
+ async discover(origin,data){
+  const id=this.identity(origin,data.publicKey);
+  this.availableBrowsers();
+  if(this.session?.publicKey&&this.session.id!==id)return {ok:true,approved:false};
+  const jwk={x:data.publicKey.x,y:data.publicKey.y};
+  const key=this.candidates.get(id)?.publicKey||this.session?.publicKey||await this.importKey(jwk);
+  const candidate=this.candidates.get(id)||{id,origin,jwk,publicKey:key,nonces:new Map()};
+  const body=await this.verify(candidate,origin,data,true);
+  if(!this.registered||body.action!=='discover'||!['Edge','Chrome','Chromium'].includes(body.browser))
+   this.fail(400,'INVALID_MESSAGE','无法识别浏览器');
+  const s=this.active();
+  if(s?.publicKey){
+   // A discovery packet is never a claim. The next signed request must
+   // contain this process's new channel, including after a Zotero restart.
+   return s.id===id&&s.channel?{ok:true,approved:true,channel:s.channel}:{ok:true,approved:false};
+  }
+  if(this.candidates.size<8||this.candidates.has(id)){
+   candidate.browser=body.browser;
+   this.candidates.set(id,candidate);
+  }
+  return {ok:true,approved:false};
+ },
+ connect(id,collections,mode){
+  if(this.active()||!this.availableBrowsers().some(b=>b.id===id))
+   this.fail(409,'STALE_BROWSER','浏览器已离线，请打开浏览器再试');
+  if(!collections.length)this.fail(400,'NO_COLLECTION','请先选择文献分类');
+  const candidate=this.candidates.get(id);
+  const s=this.begin(collections[0],collections.slice(1),mode);
+  Object.assign(s,candidate,{channel:this.random(),code:null,lastSeen:0});
+  this.candidates.clear();this.changed(s);return s;
+ },
+ remember(s){
+  // Store only the public identity and the explicitly granted scope. Never
+  // persist a pairing code, URL, job, ticket, private key or signed request.
+  if(!Zotero.Prefs)return;
+  if(s?.mode!=='remember'||!s.publicKey||!s.channel){
+   if(Zotero.Prefs.get(this.trustPref))Zotero.Prefs.clear(this.trustPref);
+   return;
+  }
+  const {origin,jwk,browser,libraryID,collectionKey,paused}=s;
+  const grants=[...s.grants.values()].map(({collectionKey,targetID,enabled})=>({collectionKey,targetID,enabled}));
+  Zotero.Prefs.set(this.trustPref,JSON.stringify({origin,jwk,browser,libraryID,collectionKey,paused,grants}));
+ },
+ async restore(){
+  const raw=Zotero.Prefs?.get(this.trustPref);
+  if(!raw)return;
+  try{
+   const saved=JSON.parse(raw),{origin,jwk,browser,libraryID,collectionKey,grants}=saved;
+   const id=this.identity(origin,jwk),publicKey=await this.importKey(jwk);
+   if(!this.registered||this.session||Zotero.Prefs.get(this.trustPref)!==raw)return;
+   if(!Number.isSafeInteger(libraryID)||!Array.isArray(grants)||!grants.length)throw new Error('Invalid grant');
+   const s=this.newSession(libraryID,'remember');
+   Object.assign(s,{id,origin,jwk,publicKey,browser,paused:saved.paused===true,code:null,channel:this.random()});
+   for(const d of grants){
+    const dest={libraryID,collectionKey:d.collectionKey,targetID:d.targetID,enabled:d.enabled===true};
+    try{this.validateTarget(dest);s.grants.set(dest.collectionKey,dest);}catch(_){}
+   }
+   if(!s.grants.size){this.remember(null);return;}
+   this.chooseDefault(s,collectionKey);this.session=s;this.changed(s);
+  }catch(error){Zotero.logError(error);}
+ },
+ newSession(libraryID,mode){
+  return {libraryID,mode:mode==='remember'?'remember':'session',expiresAt:null,paused:false,
+   code:this.random(4).toUpperCase(),codeUntil:Date.now()+300000,attempts:0,lastSeen:0,
+   grants:new Map(),jobs:new Map(),requests:new Map(),nonces:new Map(),revision:0};
+ },
+ begin(collection,extras=[],mode='session') {
+  if(!this.registered||!PaperLoopWorkbenchAPI.token)this.fail(503,'AGENT_UNAVAILABLE','本机接口尚未启动');
+  const s=this.newSession(collection.libraryID,mode);
   this.addGrants(s,[collection,...extras],true);
   this.session=s;this.refresh();return s;
+ },
+ chooseDefault(s,key=s.collectionKey){
+  const selected=s.grants.get(key);
+  const dest=selected?.enabled?selected:[...s.grants.values()].find(d=>d.enabled);
+  s.collectionKey=dest?.collectionKey||'';s.collectionName=dest?.collectionName||'';s.targetID=dest?.targetID||'';
+ },
+ changed(s){
+  s.revision++;this.remember(s);this.refresh();
+ },
+ setMode(s,mode){
+  if(!s||this.active()!==s||!['remember','session'].includes(mode)||s.publicKey&&!s.channel)
+   this.fail(409,'STALE_GRANT','请重新连接此浏览器');
+  s.mode=mode;this.changed(s);
+ },
+ control(s,body){
+  if(!s||this.active()!==s)this.fail(409,'STALE_GRANT','授权已结束');
+  if(body.op==='pause'&&typeof body.value==='boolean')s.paused=body.value;
+  else{
+   const d=s.grants.get(body.key);
+   if(!d)this.fail(403,'TARGET_NOT_AUTHORIZED','该分类未授权');
+   if(body.op==='default'){
+    this.target(s,d.collectionKey);this.chooseDefault(s,d.collectionKey);
+   }else if(body.op==='enable'&&typeof body.value==='boolean'){
+    if(body.value)this.validateTarget(d);
+    d.enabled=body.value;
+    if(!d.enabled){
+     // Never redirect queued work. A write past the commit boundary may
+     // already have succeeded and must not be retried without checking.
+     for(const j of s.jobs.values()){
+      if(j.collectionKey!==body.key||!['queued','running','login_required','verification_required'].includes(j.state))continue;
+      Object.assign(j,{state:j.state==='running'&&j.committing?'uncertain':'cancelled',
+       reason:'COLLECTION_DISABLED',lease:null,createTicket:null,updated:Date.now()});
+     }
+    }
+    this.chooseDefault(s);
+   }else this.fail(400,'INVALID_MESSAGE','操作无效');
+  }
+  this.changed(s);
+ },
+ recent(s){
+  return [...s.jobs.values()].reverse().sort((a,b)=>(b.updated||0)-(a.updated||0)).slice(0,2)
+   .map(j=>({state:j.state,retried:!!j.retried,site:j.site,title:j.title||'',collectionName:s.grants.get(j.collectionKey)?.collectionName||'',
+    hasPDF:!!j.hasPDF,itemKey:j.itemKey||null,updated:j.updated||0}));
  },
  // Only Zotero's local selection UI may expand a grant. A job keeps its own
  // collection key even if the user switches the default while it runs.
@@ -192,27 +324,27 @@ var PaperLoopAgent = {
    this.validateTarget(dest);
    const existing=s.grants.get(c.key);
    if(existing&&existing.targetID!==dest.targetID)this.fail(409,'TARGET_UNAVAILABLE','分类已更改，请重新授权');
-   return dest;
+   dest.enabled=true;return dest;
   });
   for(const dest of additions)s.grants.set(dest.collectionKey,dest);
-  if(makeDefault)Object.assign(s,additions[0]);
+  this.chooseDefault(s,makeDefault?additions[0].collectionKey:s.collectionKey);
  },
  include(s,collections,makeDefault=false){
   if(!s||this.active()!==s)this.fail(409,'STALE_GRANT','授权已结束，请重新配对');
   this.addGrants(s,collections,makeDefault);
-  this.refresh();
+  this.changed(s);
  },
  destinations(s){
   return [...s.grants.values()].map(dest=>{
    let available=true;
-   try{this.target(s,dest.collectionKey);}catch(_){available=false;}
+   try{this.validateTarget(dest);if(dest.collectionKey===s.collectionKey)s.collectionName=dest.collectionName;}catch(_){available=false;}
    return {...dest,isDefault:dest.collectionKey===s.collectionKey,...(!available?{available:false}:{})};
   });
  },
- revoke(phase='disconnected'){this.session=null;this.inactivePhase=phase;this.refresh();},
+ revoke(phase='disconnected'){this.session=null;this.candidates.clear();this.remember(null);this.inactivePhase=phase;this.refresh();},
  active(){
   const s=this.session;
-  if(s&&(Date.now()>=s.expiresAt||(!s.publicKey&&Date.now()>=s.codeUntil)))this.revoke('expired');
+  if(s&&!s.publicKey&&Date.now()>=s.codeUntil)this.revoke('expired');
   return this.session;
  },
  validateTarget(dest) {
@@ -225,7 +357,8 @@ var PaperLoopAgent = {
  },
  target(s,key=s.collectionKey) {
   const dest=s.grants.get(key);
-  if(!dest)this.fail(403,'TARGET_NOT_AUTHORIZED','请先在 Zotero 选中该分类，再点击 Agent 收藏授权添加');
+  if(!dest)this.fail(403,'TARGET_NOT_AUTHORIZED','请先在 Zotero 的 Agent 菜单中添加该分类');
+  if(!dest.enabled)this.fail(403,'COLLECTION_DISABLED','该分类已关闭，请在 Agent 菜单中重新开启');
   const c=this.validateTarget(dest);
   if(key===s.collectionKey)s.collectionName=c.name;
   return c;
@@ -242,7 +375,7 @@ var PaperLoopAgent = {
  },
  view(s,j) {
   const blocked=this.blocker(s,j);
-  return {ok:true,jobID:j.id,state:j.state,site:j.site,libraryID:s.libraryID,collectionKey:j.collectionKey,
+  return {ok:true,jobID:j.id,state:j.state,retried:!!j.retried,site:j.site,libraryID:s.libraryID,collectionKey:j.collectionKey,
    collectionName:s.grants.get(j.collectionKey)?.collectionName,openPageOnly:!!j.openPageOnly,
    ...(blocked?{blockedBy:blocked.id,blockedReason:blocked.state}:{}),
    itemKey:j.itemKey||null,hasPDF:!!j.hasPDF,hasSnapshot:!!j.hasSnapshot,reason:j.reason||null};
@@ -250,14 +383,14 @@ var PaperLoopAgent = {
  requeue(j) {
   if(!['metadata_only','login_required','verification_required','access_denied','unrecognized','page_changed','failed'].includes(j.state))
    this.fail(409,'NOT_RESUMABLE','当前任务不可重新执行，请核对任务状态');
-  j.priority=true;j.state='queued';j.reason=null;j.committing=false;j.lease=null;
+  j.priority=true;j.state='queued';j.retried=false;j.reason=null;j.committing=false;j.lease=null;
  },
  command(data) {
   const s=this.active();
-  if(data.action==='agent-status')return {ok:true,enabled:!!s,paired:!!s?.publicKey,
+  if(data.action==='agent-status')return {ok:true,enabled:!!s&&!s.paused&&!!s.collectionKey,paired:!!s?.publicKey,
    ...this.status(s),
-   ...(s?{collections:this.destinations(s),libraryID:s.libraryID,collectionKey:s.collectionKey,collectionName:s.collectionName,expiresAt:new Date(s.expiresAt).toISOString()}: {})};
-  if(!s?.publicKey)this.fail(403,'PAIRING_REQUIRED','请先在 Zotero 工具菜单授权当前分类，并在浏览器扩展选项中配对');
+   ...(s?{collections:this.destinations(s),libraryID:s.libraryID,collectionKey:s.collectionKey,collectionName:s.collectionName,expiresAt:null}: {})};
+  if(!s?.publicKey)this.fail(403,'PAIRING_REQUIRED','请在 Zotero 的 PaperLoop 菜单中连接浏览器');
   this.sweep(s);
   const getJob=id=>{
    const j=s.jobs.get(id);if(!j)this.fail(404,'JOB_NOT_FOUND','本次授权中没有该任务');return j;
@@ -269,23 +402,29 @@ var PaperLoopAgent = {
    if(prev.signature!==signature)this.fail(409,'REQUEST_ID_REUSED','请求编号已被其他命令使用');
    return {...this.view(s,getJob(prev.id)),replayed:true};
   }
-  if(s.requests.size>=512)this.fail(429,'SESSION_LIMIT','本次授权的操作数量已达上限');
+  if(data.action!=='collection-cancel'&&(s.paused||!s.collectionKey))this.fail(409,'AGENT_PAUSED','收藏已暂停，请在 Agent 菜单中恢复');
+  if(s.requests.size>=512)s.requests.delete(s.requests.keys().next().value);
   let j;
   if(data.action==='collect'){
    const collectionKey=data.collectionKey===undefined?s.collectionKey:data.collectionKey;
    this.target(s,collectionKey);
    const article=PaperLoopAgentURL.parse(data.url);
-   if(!article)this.fail(400,'UNSUPPORTED_ARTICLE','仅支持知网或 ScienceDirect 的 HTTPS 论文详情链接');
+   if(!article)this.fail(400,'UNSUPPORTED_ARTICLE','仅支持知网、ScienceDirect、ACS 或 arXiv 的 HTTPS 论文详情链接');
    if(Object.keys(data).some(k=>!['action','requestID','url','doi','collectionKey','openPageOnly'].includes(k))||
       ('openPageOnly' in data&&typeof data.openPageOnly!=='boolean'))this.fail(400,'INVALID_FIELDS','请提供文献链接，可附加 DOI 和已授权的分类标识');
    const openPageOnly=data.openPageOnly===true;
    const doi=data.doi===undefined?'':data.doi;
    if(typeof doi!=='string'||doi.length>256||(doi&&!/^10\.\d{4,9}\/[^\s<>"\\]+$/i.test(doi)))this.fail(400,'INVALID_DOI','请提供准确的 DOI 或省略该参数');
+   if(article.acsDOI&&doi&&doi.toLowerCase()!==article.acsDOI)this.fail(409,'DOI_CONFLICT','DOI 与 ACS 文章链接不一致');
    j=[...s.jobs.values()].find(x=>x.key===article.key&&x.collectionKey===collectionKey&&x.state!=='cancelled');
    if(j && doi && doi.toLowerCase()!==j.doi)this.fail(409,'DOI_CONFLICT','同一文献已有不同的 DOI 校验条件');
    if(!j){
-    if(s.jobs.size>=100)this.fail(429,'QUEUE_FULL','本次授权最多接收 100 个任务');
-    j={...article,id:this.random(),state:'queued',doi:doi.toLowerCase(),collectionKey,openPageOnly};
+    if(s.jobs.size>=100){
+     const oldest=[...s.jobs.values()].find(row=>['saved','cancelled'].includes(row.state));
+     if(!oldest)this.fail(429,'QUEUE_FULL','队列已满，请处理或取消待办任务');
+     s.jobs.delete(oldest.id);
+    }
+    j={...article,id:this.random(),state:'queued',doi:article.acsDOI||doi.toLowerCase(),collectionKey,openPageOnly};
     s.jobs.set(j.id,j);
    }else if(openPageOnly&&j.state!=='saved'){
     if(['running','queued'].includes(j.state)){
@@ -307,24 +446,25 @@ var PaperLoopAgent = {
     this.requeue(j);
    }else this.fail(400,'UNKNOWN_ACTION','未知任务操作');
   }
-  s.requests.set(data.requestID,{signature,id:j.id});this.refresh();return this.view(s,j);
+  j.updated=Date.now();s.requests.set(data.requestID,{signature,id:j.id});this.refresh();return this.view(s,j);
  },
  bytes(hex) {
   if(typeof hex!=='string'||!/^[a-f0-9]{128}$/.test(hex))this.fail(403,'INVALID_SIGNATURE','签名无效');
   return Uint8Array.from(hex.match(/../g),v=>parseInt(v,16));
  },
- async verify(s,origin,data) {
+ async verify(s,origin,data,announcement=false) {
   const subtle=Zotero.getMainWindow().crypto.subtle;
   if(!s.publicKey||s.origin!==origin||typeof data.payload!=='string'||data.payload.length>2048)
    this.fail(403,'PAIRING_REQUIRED','请重新配对');
   const valid=await subtle.verify({name:'ECDSA',hash:'SHA-256'},s.publicKey,this.bytes(data.signature),new TextEncoder().encode(data.payload));
-  if(!valid||s!==this.active())this.fail(403,'INVALID_SIGNATURE','签名或授权无效');
+  if(!valid||!announcement&&s!==this.active())this.fail(403,'INVALID_SIGNATURE','签名或授权无效');
   let body;
   try{body=JSON.parse(data.payload);}catch(_){this.fail(400,'INVALID_MESSAGE','消息格式错误');}
   const now=Date.now();
   if(!body||!Number.isSafeInteger(body.at)||Math.abs(now-body.at)>30000||
     typeof body.nonce!=='string'||!/^[0-9a-f]{32}$/.test(body.nonce)||s.nonces.has(body.nonce))
    this.fail(403,'STALE_MESSAGE','消息已过期或已处理');
+  if(!announcement&&s.channel&&s.channel!==body.channel)this.fail(403,'STALE_SESSION','连接已更新');
   for(const [k,until] of s.nonces)if(now>until)s.nonces.delete(k);
   s.nonces.set(body.nonce,body.at+30000);s.lastSeen=now;return body;
  },
@@ -335,31 +475,43 @@ var PaperLoopAgent = {
    this.fail(403,'BAD_CODE','配对码无效');
   }
   const jwk=data.publicKey;
-  if(!jwk||![jwk.x,jwk.y].every(v=>typeof v==='string'&&/^[\w-]{43}$/.test(v)))
-   this.fail(400,'BAD_PUBLIC_KEY','无法验证浏览器');
+  const id=this.identity(origin,jwk);
   s.pairing=true;
   try {
-   const key=await Zotero.getMainWindow().crypto.subtle.importKey('jwk',
-    {kty:'EC',crv:'P-256',x:jwk.x,y:jwk.y},{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+   const key=await this.importKey(jwk);
    if(s!==this.active())this.fail(403,'PAIRING_REQUIRED','配对码已过期');
    s.publicKey=key;s.origin=origin;s.lastSeen=Date.now();s.code=null;
+   s.jwk={x:jwk.x,y:jwk.y};s.id=id;s.browser=['Edge','Chrome','Chromium'].includes(data.browser)?data.browser:'Chromium';
+   if(data.protocol===2)s.channel=this.random();
+   else s.mode='session';
+   this.candidates.clear();this.changed(s);
    return this.info(s);
   }finally{s.pairing=false;}
  },
  info(s){
   this.refresh();
-  return {ok:true,collections:this.destinations(s),collectionName:s.collectionName,expiresAt:s.expiresAt,waiting:this.status(s).waiting};
+  return {ok:true,collections:this.destinations(s),collectionName:s.collectionName,expiresAt:null,
+   channel:s.channel,mode:s.mode,revision:s.revision,paused:s.paused,idle:!s.collectionKey,
+   recent:this.recent(s),waiting:this.status(s).waiting};
  },
  async browser(origin,data){
-  if(typeof origin!=='string'||!/^chrome-extension:\/\/[a-p]{32}$/.test(origin))this.fail(403,'EXTENSION_REQUIRED','仅接受配对浏览器');
+  if(!this.validOrigin(origin))this.fail(403,'EXTENSION_REQUIRED','仅接受配对浏览器');
+  if(this.starting)await this.starting;
+  if(data.action==='discover')return this.discover(origin,data);
   const s=this.active();
-  if(!s)this.fail(403,'PAIRING_REQUIRED','请在 Zotero 工具菜单授权');
+  if(!s)this.fail(403,'PAIRING_REQUIRED','请在 Zotero 的 Agent 菜单中连接浏览器');
   if(data.action==='pair')return this.pair(s,origin,data);
   const body=await this.verify(s,origin,data);
   if(s!==this.active())this.fail(403,'PAIRING_REQUIRED','请重新配对');
   if(body.action==='disconnect'){this.revoke();return {ok:true};}
   this.sweep(s);
+  if(body.action==='control'&&s.channel){
+   if(body.revision!==s.revision)this.fail(409,'STALE_GRANT','授权已更新');
+   this.control(s,body);return this.info(s);
+  }
+  if(body.action==='status')return this.info(s);
   if(body.action==='claim'){
+   if(s.paused||!s.collectionKey)return {...this.info(s),job:null};
    const jobs=[...s.jobs.values()];
    const available=jobs.filter(j=>{
     if(j.state!=='queued'||this.blocker(s,j))return false;
@@ -371,7 +523,7 @@ var PaperLoopAgent = {
    const j=jobs.some(j=>j.state==='running')?null:available.find(j=>j.priority)||available[0];
    if(!j)return {...this.info(s),job:null};
    s.lastClaimedJobID=j.id;
-   j.state='running';j.started=Date.now();j.lease=this.random();j.committing=false;j.createTicket=null;j.priority=false;
+   j.state='running';j.updated=j.started=Date.now();j.lease=this.random();j.committing=false;j.createTicket=null;j.priority=false;
    const shared=jobs.find(other=>other.key===j.key&&other.itemKey&&other.state!=='uncertain');
    return {...this.info(s),job:{id:j.id,lease:j.lease,libraryID:s.libraryID,targetID:s.grants.get(j.collectionKey).targetID,
     url:j.url,doi:j.doi||undefined,openPageOnly:!!j.openPageOnly,previousItemKey:j.itemKey||j.createdKey||shared?.itemKey||undefined}};
@@ -389,7 +541,9 @@ var PaperLoopAgent = {
   j.reporting=true;j.createTicket=null;
   try{
    const result=await this.finish(s,j,body);
-   return {...result,waiting:this.status(s).waiting};
+   if(s!==this.active())this.fail(403,'PAIRING_REQUIRED','连接已断开');
+   j.retried=body.retried===true;
+   j.updated=Date.now();return {...this.info(s),...result};
   }
   finally{j.reporting=false;this.refresh();}
  },
@@ -421,7 +575,7 @@ var PaperLoopAgent = {
    const hasSnapshot=!!await PaperLoopDOIBridge.findUsableSnapshot(item);
    if(!current())this.fail(409,'STALE_JOB','核对期间任务已变更');
    const state=hasPDF?'saved':(['saved','metadata_only'].includes(body.state)?'metadata_only':body.state);
-   Object.assign(j,{itemKey:item.key,state,hasPDF,hasSnapshot,lease:null,reason:hasPDF?null:reason||'PDF_UNAVAILABLE'});
+   Object.assign(j,{itemKey:item.key,title:String(item.getField?.('title')||'').replace(/<[^>]*>/g,'').slice(0,240),state,hasPDF,hasSnapshot,lease:null,reason:hasPDF?null:reason||'PDF_UNAVAILABLE'});
   }else{
    Object.assign(j,{state:body.state,reason,lease:null});
    if(j.committing&&body.state==='failed'){j.state='uncertain';j.reason='SAVE_UNCONFIRMED';}

@@ -1,5 +1,5 @@
 var PaperLoopZoteroCompat = new function () {
-	this.productVersion = "0.5.14";
+	this.productVersion = "0.5.15";
 	this.minHostMajor = 7;
 	this.maxHostMajor = 10;
 

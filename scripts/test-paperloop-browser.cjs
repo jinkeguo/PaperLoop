@@ -35,12 +35,31 @@ async function evaluate(expression){const r=await command('Runtime.evaluate',{ex
  await evaluate('(async()=>{await fixture.setup();await fixture.backendTests();await fixture.uiSetup();return true;})()');
  if(process.env.PAPERLOOP_AGENT_INDICATOR_ONLY){
   const results=[];
-  for(const [phase,label] of Object.entries({off:'未开启',on:'已开启',running:'收藏中',login:'等待登录',verification:'等待验证',offline:'等待连接',check_target:'检查分类'})){
+  for(const [phase,label] of Object.entries({off:'未开启',on:'已开启',paused:'已暂停',running:'收藏中',login:'等待登录',verification:'等待验证',offline:'等待连接',access_denied:'网站拒绝访问',check_target:'检查分类'})){
    const state=await evaluate(`(async()=>{fixture.agentIndicator={phase:'${phase}',expiresAt:Date.now()+3600000};document.dispatchEvent(new Event('visibilitychange'));await fixture.delay(80);const b=fixture.shadow.querySelector('.agent-status'),r=b.getBoundingClientRect(),save=fixture.shadow.querySelector('.save').getBoundingClientRect();return {text:b.textContent,x:r.x+r.width/2,y:r.y+r.height/2,visible:r.width>0&&r.height>0&&r.right<=save.x&&r.bottom<=innerHeight};})()`);
    assert.ok(state.text.includes(label)&&state.visible,JSON.stringify(state));
    if(phase==='off'){
     for (const type of ['mousePressed','mouseReleased'])await command('Input.dispatchMouseEvent',{type,x:state.x,y:state.y,button:'left',clickCount:1});
-    assert.equal(await evaluate('fixture.agentOptionsOpened'),true);
+    await delay(140);
+    assert.equal(await evaluate("!fixture.agentOptionsOpened&&!fixture.shadow.querySelector('.agent-menu').hidden"),true);
+    await evaluate("fixture.agentData={ok:true,connected:true,mode:'session',collections:[{collectionKey:'a',collectionName:'One',enabled:true},{collectionKey:'b',collectionName:'Two',enabled:true}]};document.dispatchEvent(new Event('visibilitychange'));true");await delay(120);
+    const clickMenu=async q=>{
+     const rect=await evaluate("(()=>{const b=fixture.shadow.querySelector('.agent-menu '+"+JSON.stringify(q)+");b.scrollIntoView({block:'nearest'});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
+     for(const type of ['mousePressed','mouseReleased'])await command('Input.dispatchMouseEvent',{type,...rect,button:'left',clickCount:1});
+     await delay(100);
+    };
+    await clickMenu('.am-switch');
+    assert.deepEqual(await evaluate('fixture.agentData.collections.map(c=>c.enabled)'),[false,true]);
+    await clickMenu('[data-op=pause]');assert.equal(await evaluate('fixture.agentData.paused'),true);
+    await clickMenu('[data-op=language]');assert.equal(await evaluate("fixture.shadow.querySelector('.am-grants h4').textContent"),'Collections');
+    await clickMenu('[data-op=language]');
+    await evaluate("fixture.agentData.paused=false;fixture.agentData.waiting='access_denied';fixture.agentData.collections[1].available=false;document.dispatchEvent(new Event('visibilitychange'));true");await delay(100);
+    assert.match(await evaluate("fixture.shadow.querySelector('.am-tip').textContent"),/访问权限/);
+    assert.match(await evaluate("fixture.shadow.querySelector('.am-rows').textContent"),/不可写/);
+    assert.equal(await evaluate("fixture.storageChanged({'paperloop:language:v1':{newValue:'en'}},'local');fixture.shadow.querySelector('.am-grants h4').textContent"),'Collections');
+    assert.match(await evaluate("fixture.shadow.querySelector('.am-tip').textContent"),/access rights/);
+    await clickMenu('[data-op=language]');await clickMenu('[data-op=close]');
+    assert.equal(await evaluate("!fixture.agentOptionsOpened&&fixture.shadow.querySelector('.agent-menu').hidden"),true);
    }
    results.push(phase);
   }

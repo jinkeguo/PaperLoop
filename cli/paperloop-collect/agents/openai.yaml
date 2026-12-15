@@ -1,0 +1,4 @@
+interface:
+  display_name: "PaperLoop · 收藏文献"
+  short_description: "将论文存入指定 Zotero 分类，核对 PDF 并继续未完成的任务"
+  default_prompt: "请用 $paperloop-collect 将这些论文存入指定分类，逐篇报告题录、PDF 和需要我处理的验证。"

@@ -751,11 +751,11 @@ Zotero.Connector_Browser = new function() {
 		var translators = tabInfo.translators;
 		_showPaperLoopAction(tab);
 		if (globalThis.PaperLoopAgentUI && !tab.incognito) {
-			browser.contextMenus.create({ id:'paperloop-agent-options', title:'Agent 收藏 · 配对与管理', contexts:['action'] });
+			browser.contextMenus.create({ id:'paperloop-agent-options', title:globalThis.PaperLoopAgentUI.menuLabel?.()||'PaperLoop · Agent', contexts:['action'] });
 		}
 		
 		browser.contextMenus.create({
-			id: 'paperloop-save-image', title: '添加图片到 PaperLoop', contexts: ['image'],
+			id: 'paperloop-save-image', title: globalThis.PaperLoopAgentUI?.localize?.('添加图片到 PaperLoop','Add image to PaperLoop') || '添加图片到 PaperLoop', contexts: ['image'],
 			documentUrlPatterns: ['http://*/*', 'https://*/*']
 		});
 		
@@ -847,7 +847,21 @@ Zotero.Connector_Browser = new function() {
 	
 	async function _handleContextMenuClick(info, tab) {
 		const id = info.menuItemId;
-		if (id === 'paperloop-agent-options') return globalThis.PaperLoopAgentUI?.openOptions();
+		if (id === 'paperloop-agent-options') {
+			if (!tab || tab.incognito || !/^https?:\/\//i.test(tab.url || '')) return;
+			try {
+				if (!await _paperLoopEnsureContentScript(tab)) throw new Error('NO_TAB');
+				const info = Zotero.Connector_Browser.getTabInfo(tab.id);
+				info.paperLoopPinned = true;
+				info.paperLoopPinnedByAuto = false;
+				info.paperLoopMinimized = false;
+				info.paperLoopDismissedDocumentKey = null;
+				await _paperLoopPublishState(tab, {open:true,pending:info.translators === null});
+				await browser.tabs.sendMessage(tab.id,{type:'paperloop-agent-open'},{frameId:0});
+			}
+			catch (_) { await _paperLoopSetActionError(tab, globalThis.PaperLoopAgentUI?.localize?.('请刷新网页后再次打开 Agent 菜单','Refresh the page and reopen the Agent menu') || '请刷新网页后再次打开 Agent 菜单'); }
+			return;
+		}
 		if (id.startsWith("zotero-context-menu-copy-unproxied")) {
 			// Request permissions before other async actions otherwise
 			// it's not treated like we do it within a gesture
@@ -1594,7 +1608,7 @@ Zotero.Connector_Browser = new function() {
 		if (!ready) {
 			tabInfo.paperLoopPinned = false;
 			tabInfo.paperLoopPinnedByAuto = false;
-			await _paperLoopSetActionError(tab, '无法进入当前网页，请刷新页面或允许站点访问后重试');
+			await _paperLoopSetActionError(tab, globalThis.PaperLoopAgentUI?.localize?.('无法进入当前网页，请刷新页面或允许站点访问后重试','Refresh the page or allow access to this site and try again') || '无法进入当前网页，请刷新页面或允许站点访问后重试');
 			return {open: false, error: 'CONTENT_SCRIPT_UNAVAILABLE'};
 		}
 

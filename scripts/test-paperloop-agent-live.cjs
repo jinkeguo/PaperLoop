@@ -14,7 +14,7 @@ if(!/^paperloop-native-test-[a-f0-9-]+$/.test(path.basename(root)) ||
    !fs.existsSync(path.join(root,'data')) || fs.existsSync(path.join(root,'agent-e2e.json')))
     throw Error('A fresh isolated test root is required');
 const read=name=>JSON.parse(fs.readFileSync(path.join(root,name),'utf8').replace(/^\uFEFF/,''));
-const ready=read('agent-ready.json'),config=read('profile/paperloop-cli.json');
+const ready=read(fs.existsSync(path.join(root,'agent-ready.json'))?'agent-ready.json':'reconnect-ready.json'),config=read('profile/paperloop-cli.json');
 const report={ok:false,tests:[],documents:[],articles:[]};
 let context,stage='verify isolated host';
 function check(ok,name){if(!ok)throw Error(name);report.tests.push(name);}
@@ -31,12 +31,14 @@ const papers=[
  {site:'sciencedirect',url:'https://www.sciencedirect.com/science/article/pii/S0142941822003920',
   doi:'10.1016/j.polymertesting.2022.107871',match:'in situ monitoring of epoxy resin curing process'},
  {site:'cnki',url:'https://kns.cnki.net/kcms/detail/detail.aspx?filename=HKXB20241029003&dbname=CJFD&dbcode=CJFQ',
-  match:'低空空域规划研究现状与展望'}
+  match:'低空空域规划研究现状与展望'},
+ {site:'arxiv',url:'https://arxiv.org/abs/1810.04805',match:'bert: pre-training'},
+ {site:'arxiv',url:'https://arxiv.org/abs/1706.03762',match:'attention is all you need'}
 ];
 async function main(){
  check(fs.realpathSync(ready.profilePath)===profile&&Number.isInteger(ready.port)&&ready.port>1024&&ready.port<65536&&ready.port!==23119&&
        config.host==='127.0.0.1'&&config.port===ready.port&&config.path==='/paperloop/cli/v1'&&
-       /^[A-F0-9]{8}$/.test(ready.code),'Test CLI, browser and native host use an isolated port and profile');
+       ready.discovery===true&&!ready.code,'Test CLI, browser and native host use an isolated port and profile');
  const base='http://127.0.0.1:'+ready.port+'/';
  async function native(endpoint,body,withKey=false){
   const response=await fetch(base+endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
@@ -55,10 +57,10 @@ async function main(){
  }
  const extension=path.join(root,'browser-extension');
  // Keep the generated Chromium IndexedDB path below the Windows path limit.
- const browserProfile=fs.mkdtempSync(path.join(root,'e-'));
+ const browserProfile=ready.restart?path.join(root,'r'):fs.mkdtempSync(path.join(root,'e-'));
  context=await chromium.launchPersistentContext(browserProfile,{
   executablePath:process.env.PAPERLOOP_EDGE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  headless:true,ignoreDefaultArgs:['--disable-extensions'],timeout:25000,
+  viewport:{width:1440,height:960},deviceScaleFactor:2,headless:true,ignoreDefaultArgs:['--disable-extensions'],timeout:25000,
   args:['--headless=new','--disable-background-networking','--disable-extensions-except='+extension,'--load-extension='+extension]
  });
  context.setDefaultTimeout(15000);
@@ -83,52 +85,22 @@ async function main(){
   const metadata=await Zotero.Connector.callMethod('getTranslators',{});
   await Zotero.Translators.loadNewMetadata(metadata,true,false);
   return {connected:Zotero.Prefs.get('connector.url')===url,translators:metadata.map(t=>t.label)
-   .filter(t=>/cnki|知网|science\s*direct|^embedded metadata$/i.test(t))};
+   .filter(t=>/cnki|知网|science\s*direct|arxiv|^embedded metadata$/i.test(t))};
  },base);
  check(report.catalog.connected,'Extension uses the isolated connector');
- await worker.evaluate(()=>{
-  globalThis.testMessages=[];
-  chrome.runtime.onMessage.addListener((m,s)=>{
-   if(m?.type==='paperloop-agent-settings')testMessages.push({id:s.id===chrome.runtime.id,
-    options:s.url?.split('#')[0]===chrome.runtime.getURL('preferences/preferences.html'),frame:s.frameId,command:m.command});
-  });
- });
- stage='pair both test folders';
- const expected=new URL('preferences/preferences.html#paperloop-agent',worker.url()).href;
- const opened=context.waitForEvent('page',{predicate:p=>p.url()===expected||p.url().startsWith(expected.split('#')[0])});
- await worker.evaluate(async()=>{await globalThis.PaperLoopAgentUI.openOptions();});
- const prefs=await opened;
- stage='open settings';
- await prefs.waitForURL(expected,{waitUntil:'domcontentloaded'});
- stage='await visible off state';
- await delay(1200);
- await prefs.screenshot({path:path.join(root,'options-before-pair.png'),timeout:5000});
- report.form={status:(await prefs.locator('#paperloop-agent-status').textContent()).slice(0,80),
-   visible:await prefs.locator('#paperloop-agent-code').isVisible()};
- if(!report.form.visible){
-  report.diagnostic=await prefs.evaluate(async()=>{
-   const msg={type:'paperloop-agent-settings',command:'status'};
-   const output={};
-   for(const runtime of ['browser','chrome'])try{
-    const reply=await globalThis[runtime].runtime.sendMessage(msg);
-    output[runtime]={ok:reply?.ok,error:reply?.error,kind:typeof reply,keys:Object.keys(reply||{}).slice(0,12)};
-   }catch(e){output[runtime]={e:e.message.slice(0,120)};}
-   return output;
-  });
-  report.listeners=await worker.evaluate(()=>({messages:testMessages,badge:PaperLoopAgentUI.badge().text}));
+ if(ready.restart)return restartCheck(worker,native);
+ stage='authorize browser in Zotero menu';
+ let paired;
+ for(let attempt=0;attempt<63;attempt++){
+  paired=await native('paperloop/cli/v1',{action:'agent-status'},true);
+  if(paired?.connected&&paired.paired&&paired.collections.length===2)break;
+  await delay(600);
  }
- publish();
- await prefs.locator('#paperloop-agent-status').filter({hasText:'未开启'}).waitFor({state:'visible'});
- stage='fill test pairing form';
- await prefs.locator('#paperloop-agent-code').fill(ready.code);
- stage='click to pair';
- await prefs.locator('#paperloop-agent-connect').click();
- stage='confirm pairing';
- try{await prefs.locator('#paperloop-agent-disconnect').waitFor({state:'visible'});}
- catch(e){report.feedback=(await prefs.locator('#paperloop-agent-feedback').innerText()).slice(0,100);throw e;}
- const paired=await cli('status');
- check(paired.connected&&paired.paired&&paired.phase==='ready'&&paired.collections.length===2&&
-   paired.collectionKey===ready.collectionKey&&paired.collections.some(c=>c.collectionKey===ready.secondKey),'One pairing covers both folders');
+ check(paired.connected&&paired.paired&&paired.phase==='ready'&&paired.mode==='remember'&&
+   paired.collectionKey===ready.collectionKey&&paired.collections.some(c=>c.collectionKey===ready.secondKey),
+   'One Zotero menu action connects Edge without a code or an options page');
+ check(!context.pages().some(p=>p.url().startsWith('chrome-extension://')),'No extension options page opened');
+ let lastPage;
  publish();
  for(const paper of papers){
   const first=paper.site==='cnki'?ready.secondKey:ready.collectionKey;
@@ -150,6 +122,11 @@ async function main(){
   })).catch(()=>({host:'navigation'}));
   report.documents.push({http,...probe});publish();
   }
+  if(paper.site==='arxiv'&&paper.url.endsWith('1706.03762')){
+   lastPage=await context.newPage();
+   await lastPage.goto(paper.url,{waitUntil:'domcontentloaded',timeout:30000});
+   await lastPage.bringToFront();
+  }
   const pre=await list(first),pre2=await list(second);
   const result=await cli(paper.site==='sciencedirect'?'save-page':'collect',...args,'-CollectionKey',first,'-WaitSeconds','95');
   const r={site:paper.site,url:paper.url,state:result.state,reason:result.reason,
@@ -157,8 +134,7 @@ async function main(){
   report.articles.push(r);publish();
   if(paper.site==='sciencedirect'&&report.documents.some(p=>p.publisherRefusal)) {
    check(result.state==='access_denied'&&!result.itemKey,'ScienceDirect refusal is not reported as a Translator failure');
-   await prefs.bringToFront();
-   await prefs.locator('#paperloop-agent-status').filter({hasText:'网站拒绝访问'}).waitFor({state:'visible'});
+   check((await worker.evaluate(()=>PaperLoopAgentUI.badge().text))==='?','Publisher refusal visible on the extension');
    check((await cli('status')).phase==='access_denied','Browser and Zotero expose the publisher refusal');
   }
   const rows=await list(first);
@@ -183,7 +159,7 @@ async function main(){
    r.pdfBytes=bytes.length;
   }
   r.confirmed=true;publish();
-  if(!['saved','metadata_only'].includes(result.state))continue;
+  if(paper.site==='arxiv'||!['saved','metadata_only'].includes(result.state))continue;
   stage='second destination '+paper.site;
   const also=await cli('collect',...args,'-CollectionKey',second,'-WaitSeconds','70');
   r.secondState=also.state;
@@ -193,18 +169,101 @@ async function main(){
    (!s.hasPDF||s.pdfAttachmentKey===again.pdfAttachmentKey)&&s.noteKey===again.noteKey;
   publish();check(r.shared,paper.site+' one item and note shared between both destinations');
  }
- stage='shutdown';
- await prefs.bringToFront();await prefs.locator('#paperloop-agent-disconnect').click();
- await prefs.locator('#paperloop-agent-code').waitFor({state:'visible'});
- check(!(await cli('status')).enabled,'End of live run revokes the isolated grant');
+ stage='capture browser menu';
+ if(lastPage&&report.articles.filter(r=>r.pdfBytes&&r.site==='arxiv').length>=2){
+  await lastPage.bringToFront();
+  await worker.evaluate(async url=>{
+   const target=(await chrome.tabs.query({})).find(t=>t.url===url);
+   await chrome.tabs.sendMessage(target.id,{type:'paperloop-agent-open'},{frameId:0});
+  },lastPage.url());
+  const host=lastPage.locator('[data-paperloop-sidebar-host]');
+  await host.waitFor({state:'visible'});await delay(1650);
+  const bounds=await host.boundingBox();
+  check(bounds.width>320&&bounds.height>500,'PaperLoop menu expanded on the actual arXiv article');
+  await host.screenshot({path:path.join(root,'agent-browser.png'),timeout:10000});
+  // Capture only the public title and authors with the extension header.
+  const authors=await lastPage.locator('div.authors').first().boundingBox({timeout:5000});
+  if(authors&&authors.y+authors.height<260){
+   const height=Math.ceil(authors.y+authors.height+12);
+   await lastPage.screenshot({path:path.join(root,'agent-article.png'),clip:{x:0,y:0,width:1440,height},timeout:10000});
+  }
+ }
  report.confirmed=report.articles.filter(r=>r.confirmed).length;
  report.pdfs=report.articles.filter(r=>r.confirmed&&r.pdfBytes).length;
  report.ok=true; // Completion of the probe only. Collection results belong to articles[].
 }
-main().catch(e=>{report.error=stage+' ('+e.name+')';process.exitCode=1;}).finally(async()=>{
+async function restartCheck(worker,native){
+ // Use an empty local test document, never a real account or publisher.
+ const url='https://example.org/paperloop-reconnection-test';
+ await context.route(url,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><title>Reading</title><body></body></html>'}));
+ const page=await context.newPage();
+ await page.goto(url,{waitUntil:'load'});await page.bringToFront();
+ const status=()=>native('paperloop/cli/v1',{action:'agent-status'},true);
+ const wait=async predicate=>{
+  for(let i=0;i<135;i++){
+   const s=await status();if(predicate(s))return s;
+   await delay(300);
+  }
+  throw new Error('Timed out waiting for '+stage);
+ };
+ stage='restore browser session';
+ const s=await wait(state=>state.connected&&state.paired&&state.collections.length===2);
+ check(s.mode==='remember'&&s.collectionKey===ready.collectionKey,'Same browser and authorized collections connected');
+ check(!context.pages().some(p=>p.url().startsWith('chrome-extension://')),'No options or confirmation page');
+ stage='show actual sidebar';
+ await worker.evaluate(async url=>{
+  const tab=(await chrome.tabs.query({})).find(t=>t.url===url);
+  if(!await PaperLoopAgentBrowser.ensure(tab))throw Error('Sidebar unavailable');
+  await chrome.tabs.sendMessage(tab.id,{type:'paperloop-agent-open'},{frameId:0});
+ },url);
+ await page.locator('[data-paperloop-sidebar-host]').waitFor({state:'visible'});
+ const cdp=await context.newCDPSession(page);
+ async function click(op,key){
+  stage='click sidebar '+op;
+  for(let n=0;n<35;n++){
+   const {root}=await cdp.send('DOM.getDocument',{depth:-1,pierce:true});
+   function find(node){
+    const attrs=node.attributes||[],attr=k=>attrs.includes(k)?attrs[attrs.indexOf(k)+1]:undefined;
+    if(attr('data-op')===op&&(!key||attr('data-key')===key))return node;
+    for(const c of [...(node.shadowRoots||[]),...(node.children||[])]){const selected=find(c);if(selected)return selected;}
+   }
+   const node=find(root);
+   if(node){
+    try{
+     const {backendNodeId}=node;
+     await cdp.send('DOM.scrollIntoViewIfNeeded',{backendNodeId});
+     const {model:{border:q}}=await cdp.send('DOM.getBoxModel',{backendNodeId});
+     await page.mouse.click((q[0]+q[4])/2,(q[1]+q[5])/2);await delay(350);return;
+    }catch(_){}
+   }
+   await delay(300);
+  }
+  throw new Error('Button unavailable');
+ }
+ if(ready.restart===1){
+  await click('enable',ready.secondKey);
+  const off=await wait(x=>x.collections.find(c=>c.collectionKey===ready.secondKey).enabled===false);
+  check(off.enabled&&off.collectionKey===ready.collectionKey,'Trusted sidebar click only disables second collection');
+  await click('pause');await wait(x=>x.paused);
+  check(true,'Global pause from the sidebar reaches Zotero');
+ }else{
+  check(s.paused&&!s.enabled&&s.collections.find(c=>c.collectionKey===ready.secondKey).enabled===false,'Restarted with correct switches and no second confirmation');
+  await click('pause');await wait(x=>x.enabled&&!x.paused);
+  await click('enable',ready.secondKey);await wait(x=>x.collections.every(c=>c.enabled));
+  await click('default',ready.secondKey);await wait(x=>x.collectionKey===ready.secondKey);
+  await click('enable',ready.secondKey);await wait(x=>x.collectionKey===ready.collectionKey);
+  await click('enable',ready.collectionKey);await wait(x=>x.paired&&x.idle&&!x.enabled);
+  await click('enable',ready.collectionKey);await wait(x=>x.paired&&x.enabled&&x.collectionKey===ready.collectionKey);
+  check(true,'Changing the default, turning off every collection and resuming all work in place');
+  await click('disconnect');await click('forget');await wait(x=>!x.paired&&!x.enabled);
+  check(true,'Disconnected in the sidebar without leaving the page');
+ }
+ report.ok=true;
+}
+main().catch(e=>{report.error=stage+' ('+e.name+') '+e.message.slice(0,200);process.exitCode=1;}).finally(async()=>{
  try{await context?.close();}catch(_){}
  publish();
- const file=path.join(root,'agent-e2e.json');
+ const file=path.join(root,ready.restart===1?'reconnect-done.json':'agent-e2e.json');
  fs.writeFileSync(file+'.tmp',JSON.stringify(report,null,2));
  fs.renameSync(file+'.tmp',file);
  console.log(JSON.stringify({error:report.error,catalog:report.catalog,documents:report.documents,articles:report.articles}));

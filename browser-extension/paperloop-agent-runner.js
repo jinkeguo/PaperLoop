@@ -34,7 +34,7 @@
 		if (/[/.-](?:verify|captcha|challenge)(?:[./-]|$)/i.test(location)
 				|| /^(安全验证|Just a moment|Attention required|Are you a robot)/i.test(tab.title || '')) return 'VERIFICATION_REQUIRED';
 		if (/(?:^|[./-])(?:login|signin|sign-in|sso|auth|passport|identity|shibboleth)(?:[./-]|$)/i.test(location)
-				|| /^(登录|机构登录|Sign in|Log in)/i.test(tab.title || '')) return 'LOGIN_REQUIRED';
+				|| /^(登录|机构登录|中国知网\s*[-–—|｜]\s*登录|Sign in|Log in)/i.test(tab.title || '')) return 'LOGIN_REQUIRED';
 		if (/^(Access denied|Forbidden|拒绝访问|访问受限|403\b)/i.test(tab.title || '')) return 'ACCESS_DENIED';
 		return 'PAGE_CHANGED';
 	}
@@ -59,7 +59,23 @@
 			func:async (name, params) => {
 				const saving = globalThis.Zotero?.PageSaving;
 				if (!saving?.paperLoopPrepareAgent) return {reason:'TAB_UNAVAILABLE'};
-				if (name === 'prepare') return saving.paperLoopPrepareAgent(...params);
+				if (name === 'prepare') {
+					// A ping is registered before the content script finishes loading
+					// preferences and schema. Wait only when this document is cold.
+					const zotero = globalThis.Zotero;
+					if (!zotero.initialized && zotero.initDeferred?.promise) {
+						let timer;
+						try {
+							const ready = await Promise.race([
+								zotero.initDeferred.promise.then(() => true),
+								new Promise(resolve => { timer = setTimeout(() => resolve(false), 2500); })
+							]);
+							if (!ready) return {reason:'TAB_UNAVAILABLE'};
+						}
+						finally { clearTimeout(timer); }
+					}
+					return saving.paperLoopPrepareAgent(...params);
+				}
 				if (name === 'commit') return saving.paperLoopCommitAgent(...params);
 				return {reason:saving._paperLoopAgentBlock(params[0])};
 			},
@@ -67,12 +83,28 @@
 		});
 		return results?.find(row => row.frameId === 0)?.result;
 	}
-	function pdfURL(value, article) {
+	function pdfURL(value, article, initialURL) {
 		if (typeof value !== 'string' || !value || value.length > 8192) return null;
 		try {
 			const u = new URL(value, article.url);
 			if (u.protocol !== 'https:' || u.username || u.password || u.port) return null;
-			if (article.site === 'cnki') {
+			if (article.site === 'arxiv') {
+				const path = '/pdf/' + article.key.slice(6);
+				if (u.hostname !== 'arxiv.org' || u.search || u.hash
+						|| (u.pathname !== path && u.pathname !== path + '.pdf')) return null;
+			}
+			else if (article.site === 'acs') {
+				if (u.hostname !== 'pubs.acs.org' || !u.pathname.toLowerCase().startsWith(article.acsPDFPrefix)
+					|| !/^\d{4,16}\/[a-z0-9][a-z0-9_.-]{0,143}\.pdf$/i.test(u.pathname.slice(article.acsPDFPrefix.length))
+					|| /(?:^|[_-])si[_-]\d+/i.test(u.pathname) || u.search || u.hash) return null;
+				if (initialURL && u.pathname !== new URL(initialURL).pathname) return null;
+			}
+			else if (article.site === 'cnki') {
+				if (u.hostname === 'bar.cnki.net') {
+					if (u.pathname !== '/bar/download/order' || u.hash || [...u.searchParams].length !== 1
+						|| !/^[a-z0-9+\/=_. -]{6,7600}$/i.test(u.searchParams.get('id')||'')) return null;
+					return !initialURL || u.href===initialURL ? u.href : null;
+				}
 				if (!['kns.cnki.net','kns8.cnki.net','download.cnki.net','down.cnki.net'].includes(u.hostname)
 						|| !/(?:\/download(?:\/|\.|$)|\/down\.aspx$|\.pdf$)/i.test(u.pathname)) return null;
 				if (!article.key.startsWith('cnki:v:')) {
@@ -93,7 +125,7 @@
 		}
 		catch (_) { return null; }
 	}
-	async function readPublisherPDF(response, article) {
+	async function readPublisherPDF(response, article, initialURL) {
 		function rejectPDF(reason) {
 			response.body?.cancel().catch(()=>{});
 			throw Object.assign(new Error(reason),{paperLoopReason:reason});
@@ -130,10 +162,11 @@
 			return rejectPDF(html || response.status === 403 ? 'ACCESS_DENIED' : 'PDF_FAILED');
 		}
 		if (response.status === 403) return rejectPDF('ACCESS_DENIED');
-		if (!response.ok || !pdfURL(response.url, article)) return rejectPDF('PDF_FAILED');
+		if (!response.ok || response.status === 206 || !pdfURL(response.url, article, initialURL)) return rejectPDF('PDF_FAILED');
 		const data = new Uint8Array(size);
 		let offset = 0;
 		for (const chunk of chunks) { data.set(chunk, offset); offset += chunk.byteLength; }
+		if (!new TextDecoder('latin1').decode(data.subarray(Math.max(0,size-4096))).includes('%%EOF')) return rejectPDF('PDF_FAILED');
 		return data.buffer;
 	}
 	function publisherViewer(tab, article) {
@@ -167,7 +200,19 @@
 				const gate = redirected(page);
 				if (gate !== 'PAGE_CHANGED') return {reason:gate};
 				const url = pdfURL(page.url, article);
-				if (!url) return {reason:'PAGE_CHANGED'};
+				if (!url) {
+					// Edge can publish a complete intermediate document before
+					// navigating the helper to the signed main.pdf. Wait only on
+					// this untouched helper. Never fetch an unverified destination.
+					const host = new URL(page.url).hostname;
+					if (i < 20 && !owned.touched && !page.active
+							&& (page.url === 'edge://newtab/' || page.url === 'chrome://newtab/'
+								|| host === 'www.sciencedirect.com' || host === 'sciencedirect.com')) {
+						await Zotero.Promise.delay(250);
+						continue;
+					}
+					return {reason:'PAGE_CHANGED'};
+				}
 				if (/^https:\/\/pdf\.sciencedirectassets\.com\//i.test(url) && !publisherViewer(page,article)) {
 					return {reason:'PDF_FAILED'};
 				}
@@ -187,7 +232,15 @@
 		const activated = info => { if (info.tabId === owned.id) owned.touched = true; };
 		try {
 			let url = pdfURL(prepared.pdf, article);
+			if (article.site === 'arxiv' && !url) url = pdfURL('/pdf/' + article.key.slice(6), article);
 			if (!await current()) return outcome('PAGE_CHANGED', itemKey);
+			if (article.site === 'acs' || article.site === 'cnki') {
+				// New ACS pages and CNKI's order endpoint publish the primary file
+				// on the article button even if a generic translator omits it.
+				const currentLink = (prepared.viewLinks||[]).filter(a=>a.view)
+					.map(a=>pdfURL(a.url,article)).find(Boolean);
+				url=currentLink||url;
+			}
 			if (article.site === 'sciencedirect') {
 				const links = (prepared.viewLinks || []).map(a => ({url:pdfURL(a.url, article), view:a.view === true}))
 					.filter(a => a.url);
@@ -213,7 +266,7 @@
 				articleURL:article.url, referrer:new URL(url).origin===new URL(article.url).origin
 					? article.url : new URL(article.url).origin
 			},tab,async response=>{
-				const bytes = await readPublisherPDF(response,article);
+				const bytes = await readPublisherPDF(response,article,url);
 				if (!await current()) throw Object.assign(new Error('PAGE_CHANGED'),{paperLoopReason:'PAGE_CHANGED'});
 				return bytes;
 			});
@@ -255,6 +308,8 @@
 			if (!prepared || prepared.reason) return outcome(prepared?.reason || 'TAB_UNAVAILABLE');
 			if (prepared.url !== tab.url || !await current()) return outcome('PAGE_CHANGED');
 			if (doi && prepared.doi !== doi) return outcome('DOI_MISMATCH');
+			if (article.site === 'acs' && (!/^10\.1021\/[a-z0-9][a-z0-9.-]{2,95}$/i.test(prepared.doi || '')
+					|| (article.acsDOI && prepared.doi !== article.acsDOI))) return outcome('DOI_MISMATCH');
 			const {libraryID, targetID} = job;
 			// Refresh standalone's attachment preferences even on a cold MV3 start.
 			await Zotero.Connector.ping();
@@ -311,19 +366,43 @@
 		}
 		catch (_) { return outcome(writing ? 'SAVE_UNCONFIRMED' : 'ZOTERO_UNAVAILABLE'); }
 	}
+	// tabs.reload resolves before navigation completes. Wait for the new page
+	// in this tab, even when loading finishes before the API call returns.
+	async function reloadArticle(tab) {
+		const updates = browser.tabs.onUpdated;
+		let done;
+		const loaded = new Promise(resolve => { done = resolve; });
+		const updated = (id, change) => {
+			if (id === tab.id && change.status === 'complete') done(true);
+		};
+		updates.addListener(updated);
+		try {
+			return await bounded(browser.tabs.reload(tab.id).then(() => loaded), 15000, false);
+		}
+		finally { updates.removeListener(updated); }
+	}
 	globalThis.PaperLoopRunAgentJob = async function(job, authorize) {
 		const article = PaperLoopAgentURL.parse(job?.url);
 		if (!article || !job.id || typeof authorize !== 'function' || !/^[CL][1-9]\d*$/.test(job.targetID)
 				|| !Number.isSafeInteger(job.libraryID) || job.libraryID < 1
 				|| (job.previousItemKey && !validKey(job.previousItemKey))) return outcome('INVALID_JOB');
-		let tab, created = false, touched = false, authorizationStarted = false;
+		let tab, created = false, touched = false, authorizationStarted = false, retried = false;
 		const activated = info => { if (info.tabId === tab?.id) touched = true; };
+		// Some publishers redirect to a blank HTTP error document. Record only
+		// the status of this task's top-level navigation, never response headers.
+		let rejection;
+		const received = request => {
+			if (request.tabId !== tab?.id || request.frameId !== 0 || request.type !== 'main_frame') return;
+			rejection = request.statusCode === 403 ? 'ACCESS_DENIED' : request.statusCode === 401 ? 'LOGIN_REQUIRED' : null;
+		};
+		const events = browser.webRequest?.onHeadersReceived;
 		const authorizeOnce = () => {
 			if (authorizationStarted) return false;
 			authorizationStarted = true;
 			return authorize();
 		};
 		try {
+			events?.addListener(received,{urls:['https://*.cnki.net/*','https://*.sciencedirect.com/*','https://pubs.acs.org/*','https://arxiv.org/*'],types:['main_frame']});
 			const tabs = (await browser.tabs.query({windowType:'normal'})).filter(t => !t.incognito);
 			const matches = tabs.filter(t => same(t, article));
 			const score = t => (t.discarded || t.frozen ? -16 : 0) + (t.status === 'complete' && !t.pendingUrl ? 8 : 0)
@@ -345,21 +424,40 @@
 					if (Date.now() >= end) return outcome('LOAD_TIMEOUT');
 					await Zotero.Promise.delay(300);
 				}
+				if (rejection) return outcome(rejection);
 				if (!same(tab, article)) return outcome(redirected(tab));
 				return bounded(PaperLoopAgentBrowser.withSaveLock(tab, () => collect(tab, article, job, authorizeOnce)),
 					220000, outcome('SAVE_UNCONFIRMED'));
 			};
 			if (!tab) await openFresh(tabs[0].windowId);
 			let result = await runTab();
-			// Only recover a detached, pre-existing tab before requesting the
-			// write ticket. Never reload a user's page or retry a publisher gate.
-			if (!created && !job.openPageOnly && !authorizationStarted && result.reason === 'TAB_UNAVAILABLE') {
+			// One recovery per claim, only before authorization. Refresh a private
+			// background tab in place. Preserve user tabs and unsaved drafts.
+			const recoverable = ['TAB_UNAVAILABLE','NO_TRANSLATOR','UNSUPPORTED_ITEM','LOAD_TIMEOUT'];
+			if (!job.openPageOnly && !authorizationStarted && recoverable.includes(result.reason)) {
 				const old = await browser.tabs.get(tab.id);
 				if (!same(old, article) || old.url !== tab.url || old.pendingUrl || old.windowId !== tab.windowId)
-					return outcome('PAGE_CHANGED');
+					return outcome(redirected(old));
+				if (rejection) return outcome(rejection);
 				const gate = redirected(old);
 				if (gate !== 'PAGE_CHANGED') return outcome(gate);
-				await openFresh(old.windowId);
+				if (result.reason !== 'TAB_UNAVAILABLE') {
+					if (old.status !== 'complete') return result;
+					const status = await invoke(old, 'check', old.url).catch(() => null);
+					if (!status || status.reason) return outcome(status?.reason || 'TAB_UNAVAILABLE');
+				}
+				if (created) {
+					const live = await browser.tabs.get(old.id);
+					if (touched || live.active || live.pinned || live.audible || live.highlighted
+							|| live.windowId !== old.windowId || live.url !== old.url || live.pendingUrl
+							|| live.status !== 'complete' || !same(live, article)) return result;
+					retried = true;
+					if (!await reloadArticle(live)) return {...outcome('LOAD_TIMEOUT'),retried};
+				}
+				else {
+					await openFresh(old.windowId);
+					retried = true;
+				}
 				result = await runTab();
 			}
 			if (created && !touched && result.state === 'saved') {
@@ -371,9 +469,9 @@
 				}
 				catch (_) { /* A user can close the page after the save. */ }
 			}
-			return result;
+			return retried ? {...result, retried} : result;
 		}
-		catch (_) { return outcome('TAB_UNAVAILABLE'); }
-		finally { if (created) browser.tabs.onActivated.removeListener(activated); }
+		catch (_) { return {...outcome(authorizationStarted ? 'SAVE_UNCONFIRMED' : 'TAB_UNAVAILABLE'), retried}; }
+		finally { events?.removeListener(received); if (created) browser.tabs.onActivated.removeListener(activated); }
 	};
 })();

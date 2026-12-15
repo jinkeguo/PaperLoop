@@ -5,6 +5,7 @@ var PaperLoopZoteroCompat;
 var PaperLoopNotebook;
 var PaperLoopWorkbench;
 var PaperLoopWorkbenchStyle;
+var PaperLoopWorkbenchIcons;
 var PaperLoopWorkbenchInline;
 var PaperLoopWorkbenchAPI;
 var PaperLoopAgentURL;
@@ -26,6 +27,7 @@ async function startup({ id, version, rootURI }) {
 		PaperLoopZoteroCompat.loadSubScript(rootURI + "reader-quotes.js");
 		PaperLoopZoteroCompat.loadSubScript(rootURI + "literature-mentions.js");
 		PaperLoopZoteroCompat.loadSubScript(rootURI + "workbench-style.js");
+		PaperLoopWorkbenchStyle = PaperLoopWorkbenchStyle.replaceAll("__PL_ROOT__",rootURI);
 		PaperLoopZoteroCompat.loadSubScript(rootURI + "workbench-inline.js");
 		PaperLoopZoteroCompat.loadSubScript(rootURI + "workbench.js");
 		PaperLoopWorkbench.register();

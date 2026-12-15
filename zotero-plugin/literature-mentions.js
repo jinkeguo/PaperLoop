@@ -1,4 +1,5 @@
 var PaperLoopLiteratureMentions = {
+ t(zh,en){return Zotero.Prefs?.get?.('paperloop.language')==='en'?en:zh;},
 	version: "0.5.1",
 	pluginID: "paperloop-doi-bridge@paperloop.app",
 	graphEndpointPath: "/connector/paperloop/literature-graph",
@@ -486,7 +487,7 @@ var PaperLoopLiteratureMentions = {
 			.paperloop-mention-meta { display: flex; flex-wrap: wrap; gap: 5px 9px; align-items: center; margin-top: 5px; color: var(--pl-muted); font-size: 12px; line-height: 1.3; }
 			.paperloop-mention-library, .paperloop-mention-collection { padding: 1px 6px; border: 1px solid var(--pl-border); border-radius: 999px; background: var(--pl-hover); }
 			.paperloop-mention-target { padding: 1px 6px; border: 1px solid var(--pl-border); border-radius: 999px; background: var(--pl-hover); color: var(--pl-text); }
-			.paperloop-mention-collection::before { content: "分类 · "; color: var(--pl-muted); }
+			.paperloop-mention-collection::before { content: "${this.t('分类','Collection')} · "; color: var(--pl-muted); }
 			.paperloop-mention-empty { padding: 16px 10px; color: var(--pl-muted); font-size: 13px; text-align: center; }
 			.paperloop-mention-more { display: block; width: calc(100% - 8px); margin: 7px 4px 2px; padding: 8px; border: 1px solid var(--pl-border); border-radius: 7px; background: var(--pl-hover); color: var(--pl-text); cursor: pointer; font-size: 12px; font-weight: 600; }
 			.paperloop-mention-error { margin: 7px 4px 3px; padding: 7px 9px; border-radius: 6px; background: #fff1f0; color: #b42318; font-size: 12px; line-height: 1.4; }
@@ -504,7 +505,7 @@ var PaperLoopLiteratureMentions = {
 		const popup = binding.doc.createElement("div");
 		popup.className = "paperloop-mention-popup";
 		popup.setAttribute("role", "dialog");
-		popup.setAttribute("aria-label", "PaperLoop 文献搜索与分类筛选");
+		popup.setAttribute("aria-label", this.t("PaperLoop 文献搜索与分类筛选","PaperLoop · Search papers and filter collections"));
 		popup.hidden = true;
 		binding.doc.body.append(popup);
 		binding.style = style;
@@ -539,10 +540,10 @@ var PaperLoopLiteratureMentions = {
 		const popup = this.ensurePopup(binding);
 		const visibleCandidates = binding.candidates.slice(0, binding.visibleCount || this.initialCandidateLimit);
 		const collectionChoices = [
-			{ value: "", label: "全部分类" },
+			{ value: "", label: this.t("全部分类","All collections") },
 			...(binding.availableCollections || []).map(name => ({ value: name, label: name })),
 			...(binding.hasUnfiledItems
-				? [{ value: "__paperloop_unfiled__", label: "未分类" }]
+				? [{ value: "__paperloop_unfiled__", label: this.t("未分类","Unfiled") }]
 				: [])
 		];
 		const collectionSignature = JSON.stringify(collectionChoices.map(choice => choice.value));
@@ -558,10 +559,10 @@ var PaperLoopLiteratureMentions = {
 			heading.className = "paperloop-mention-heading";
 			const query = binding.doc.createElement("span");
 			query.className = "paperloop-mention-query";
-			query.textContent = "选择要引用的文献";
+			query.textContent = this.t("选择要引用的文献","Choose a paper to cite");
 			const hint = binding.doc.createElement("span");
 			hint.className = "paperloop-mention-hint";
-			hint.textContent = "在搜索框输入关键词，或从右侧选择分类";
+			hint.textContent = this.t("在搜索框输入关键词，或从右侧选择分类","Search or choose a collection");
 			heading.append(query, hint);
 			const count = binding.doc.createElement("span");
 			count.className = "paperloop-mention-count";
@@ -573,8 +574,8 @@ var PaperLoopLiteratureMentions = {
 			search = binding.doc.createElement("input");
 			search.type = "search";
 			search.className = "paperloop-mention-search";
-			search.setAttribute("aria-label", "搜索文献");
-			search.placeholder = "搜索题名、作者、年份、DOI、文库或分类";
+			search.setAttribute("aria-label", this.t("搜索文献","Search papers"));
+			search.placeholder = this.t("搜索题名、作者、年份、DOI、文库或分类","Title, author, year, DOI, library or collection");
 			search.value = binding.searchQuery || "";
 			search.addEventListener("mousedown", event => event.stopPropagation());
 			search.addEventListener("click", event => event.stopPropagation());
@@ -615,11 +616,11 @@ var PaperLoopLiteratureMentions = {
 			collectionRow.className = "paperloop-mention-collection-row";
 			const collectionLabel = binding.doc.createElement("span");
 			collectionLabel.className = "paperloop-mention-collection-label";
-			collectionLabel.textContent = "分类";
+			collectionLabel.textContent = this.t("分类","Collection");
 			collectionPicker = binding.doc.createElement("div");
 			collectionPicker.className = "paperloop-mention-collection-picker";
 			collectionPicker.setAttribute("role", "group");
-			collectionPicker.setAttribute("aria-label", "按 Zotero 分类筛选");
+			collectionPicker.setAttribute("aria-label", this.t("按 Zotero 分类筛选","Filter by Zotero collection"));
 			collectionPicker.dataset.signature = collectionSignature;
 			for (const choice of collectionChoices) {
 				const button = binding.doc.createElement("button");
@@ -664,7 +665,7 @@ var PaperLoopLiteratureMentions = {
 				button.dataset.collectionValue === (binding.selectedCollection || "") ? "true" : "false");
 		}
 		const count = popup.querySelector(".paperloop-mention-count");
-		if (count) count.textContent = `已显示 ${visibleCandidates.length} / 共 ${binding.candidates.length} 条`;
+		if (count) count.textContent = this.t(`已显示 ${visibleCandidates.length} / 共 ${binding.candidates.length} 条`,`Showing ${visibleCandidates.length} of ${binding.candidates.length}`);
 		results.textContent = "";
 		visibleCandidates.forEach((candidate, index) => {
 			const button = binding.doc.createElement("button");
@@ -675,12 +676,12 @@ var PaperLoopLiteratureMentions = {
 			button.setAttribute("aria-label", candidate.label);
 			const title = binding.doc.createElement("span");
 			title.className = "paperloop-mention-title";
-			title.textContent = candidate.title || "未命名文献";
+			title.textContent = candidate.title || this.t("未命名文献","Untitled paper");
 			button.append(title);
 			const meta = binding.doc.createElement("span");
 			meta.className = "paperloop-mention-meta";
 			const identity = binding.doc.createElement("span");
-			identity.textContent = [candidate.creator, candidate.year].filter(Boolean).join(" · ") || "作者与年份未知";
+			identity.textContent = [candidate.creator, candidate.year].filter(Boolean).join(" · ") || this.t("作者与年份未知","Unknown author and year");
 			meta.append(identity);
 			if (candidate.libraryName) {
 				const library = binding.doc.createElement("span");
@@ -690,7 +691,7 @@ var PaperLoopLiteratureMentions = {
 			}
 			const target = binding.doc.createElement("span");
 			target.className = "paperloop-mention-target";
-			target.textContent = candidate.hasPDF ? "点击打开 PDF" : "无 PDF · 定位条目";
+			target.textContent = candidate.hasPDF ? this.t("点击打开 PDF","Open PDF") : this.t("无 PDF · 定位条目","No PDF · Show item");
 			meta.append(target);
 			for (const collectionName of candidate.collectionNames || []) {
 				const collection = binding.doc.createElement("span");
@@ -709,14 +710,14 @@ var PaperLoopLiteratureMentions = {
 		if (!binding.candidates.length) {
 			const empty = binding.doc.createElement("div");
 			empty.className = "paperloop-mention-empty";
-			empty.textContent = "没有匹配条目；请修改搜索词或选择其他分类";
+			empty.textContent = this.t("没有匹配条目；请修改搜索词或选择其他分类","No results. Try another query or collection.");
 			results.append(empty);
 		}
 		else if (visibleCandidates.length < binding.candidates.length) {
 			const more = binding.doc.createElement("button");
 			more.type = "button";
 			more.className = "paperloop-mention-more";
-			more.textContent = `加载更多（剩余 ${binding.candidates.length - visibleCandidates.length} 条）`;
+			more.textContent = this.t(`加载更多（剩余 ${binding.candidates.length - visibleCandidates.length} 条）`,`Show more (${binding.candidates.length-visibleCandidates.length} left)`);
 			more.addEventListener("mousedown", event => {
 				event.preventDefault();
 				event.stopPropagation();
@@ -785,7 +786,7 @@ var PaperLoopLiteratureMentions = {
 		const popup = binding.doc.createElement("div");
 		popup.className = "paperloop-format-popup";
 		popup.setAttribute("role", "toolbar");
-		popup.setAttribute("aria-label", "PaperLoop 文字颜色与背景填充");
+		popup.setAttribute("aria-label", this.t("PaperLoop 文字颜色与背景填充","PaperLoop · Text and highlight colors"));
 		popup.hidden = true;
 		binding.doc.body.append(popup);
 		binding.formatPopup = popup;
@@ -796,8 +797,8 @@ var PaperLoopLiteratureMentions = {
 		const popup = this.ensureFormatPopup(binding);
 		popup.textContent = "";
 		const palettes = [
-			{ label: "文字", markName: "textColor", colors: ["#17202a", "#d32f2f", "#ef6c00", "#2e7d32", "#1565c0", "#7b1fa2"] },
-			{ label: "填充", markName: "backgroundColor", colors: ["#fff59d", "#c8e6c9", "#bbdefb", "#ffcdd2", "#e1bee7"] }
+			{ label: this.t("文字","Text"), markName: "textColor", colors: ["#17202a", "#d32f2f", "#ef6c00", "#2e7d32", "#1565c0", "#7b1fa2"] },
+			{ label: this.t("填充","Highlight"), markName: "backgroundColor", colors: ["#fff59d", "#c8e6c9", "#bbdefb", "#ffcdd2", "#e1bee7"] }
 		];
 		for (const [groupIndex, palette] of palettes.entries()) {
 			if (groupIndex) {
@@ -833,7 +834,7 @@ var PaperLoopLiteratureMentions = {
 		const clear = binding.doc.createElement("button");
 		clear.type = "button";
 		clear.className = "paperloop-format-clear";
-		clear.textContent = "清除颜色";
+		clear.textContent = this.t("清除颜色","Clear color");
 		clear.addEventListener("mousedown", event => {
 			event.preventDefault();
 			event.stopPropagation();
@@ -927,7 +928,7 @@ var PaperLoopLiteratureMentions = {
 		if (binding.candidates.length) this.renderPopup(binding);
 		const error = binding.doc.createElement("div");
 		error.className = "paperloop-mention-error";
-		error.textContent = `未能插入文献，请继续输入后重试（${code}）`;
+		error.textContent = this.t(`未能插入文献，请继续输入后重试（${code}）`,`Could not insert the citation. Try again (${code}).`);
 		binding.popup.append(error);
 		binding.popup.hidden = false;
 		this.positionPopup(binding);
@@ -1198,7 +1199,7 @@ var PaperLoopLiteratureMentions = {
 
 	async itemEntry(item, collectionNames = []) {
 		const library = Zotero.Libraries.get(item.libraryID);
-		const title = String(item.getField("title") || "未命名文献").trim();
+		const title = String(item.getField("title") || this.t("未命名文献","Untitled paper")).trim();
 		const creator = String(item.getField("firstCreator") || "").trim();
 		const year = String(item.getField("date") || "").match(/\d{4}/)?.[0] || "";
 		const prefix = [creator, year].filter(Boolean).join(", ");

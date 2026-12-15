@@ -4,6 +4,7 @@
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const read = name => fs.readFileSync(__dirname + '/' + name, 'utf8');
 const page = 'https://www.sciencedirect.com/science/article/pii/S0957417424010339';
+const arxiv = 'https://arxiv.org/abs/1706.03762';
 const cnki = 'https://kns.cnki.net/kcms2/article/abstract?v=encryptedPublicIdentifier';
 const pdf = page + '/pdfft?download=true';
 const doi = '10.1016/j.eswa.2024.123456';
@@ -17,7 +18,7 @@ function setup(options = {}) {
 	if (options.discarded) tab.discarded = true;
 	const job = {id:'job', url, targetID:'C9', libraryID:1, ...options.job};
 	const doc = {location:{href:url}, readyState:'complete', contentType:'text/html', title:tab.title,
-		body:{innerText:options.text || 'Abstract'}, querySelector:() => null,
+		body:{innerText:options.text || 'Abstract'}, querySelector:selector => options.primary && selector.startsWith('.citation-doi') ? {href:'https://doi.org/'+options.primary} : null,
 		querySelectorAll:()=>(options.linksOnPage || (options.viewPDF ? [{href:options.viewPDF}] : []))
 			.map(a=>({innerText:'Download PDF',hasAttribute:()=>false,getAttribute:()=>null,
 				getClientRects:()=>[{}],...a}))};
@@ -68,7 +69,12 @@ function setup(options = {}) {
 			throw new Error('unexpected ' + action);
 		}
 	};
-	const win = {}; win.top = win;
+	const win = {scrollX:0,scrollY:0,getComputedStyle:n=>({visibility:'visible',display:'block',opacity:n.opacity||'1'})}; win.top = win;
+	if(options.widget)doc.createTreeWalker=()=>{
+		const nodes=options.widget.map(({bottom,opacity})=>({nodeValue:'拖动下方拼图完成验证',
+			parentElement:{tagName:'DIV',parentElement:{opacity},getBoundingClientRect:()=>({bottom,right:200,width:180,height:20})}}));
+		return {nextNode(){return this.currentNode=nodes.shift();}};
+	};
 	const content = vm.createContext({window:win, document:doc, URL, setTimeout, clearTimeout, Zotero:{
 		debug(){}, logError(){}, Utilities:utilities, Connector:connector, isManifestV3:true,
 		ItemFields:{getID:name=>['DOI','title','url','publicationTitle'].includes(name)},
@@ -77,6 +83,15 @@ function setup(options = {}) {
 	}});
 	for (const name of ['translateWeb.js','itemSaver.js','inject/pageSaving.js']) vm.runInContext(read(name),content,{filename:name});
 	const saving = content.Zotero.PageSaving;
+	if (options.doiTranslator) {
+		doc.implementation={createHTMLDocument:()=>({documentElement:{},body:{}})};
+		content.Zotero.Translators={get:async translatorID=>({translatorID})};
+		content.Zotero.VirtualOffscreenTranslate={create:async()=>({
+			setDocument(d){assert.equal(d.location.href,'https://doi.org/'+options.primary);assert.equal(d.cookie,undefined);},
+			setHandler(){},setTranslator(t){assert.equal(t.translatorID,'c159dcfe-8a53-4301-a499-30f6549c340d');},
+			translate(){calls.push('verified-primary');return [{itemType:'journalArticle',title:'Study',DOI:options.doiTranslator,creators:[{lastName:'Li',creatorType:'author'}],tags:[{tag:'Research'}],publicationTitle:'Example Journal'}];}
+		})};
+	}
 	saving.paperLoopDetect = async () => {
 		calls.push('detect');
 		saving.translators = [{itemType:options.detectType || 'journalArticle', label:'Specific'}, {itemType:'journalArticle', label:'Embedded'}];
@@ -85,9 +100,10 @@ function setup(options = {}) {
 	saving._initTranslate = async () => ({setHandler(name,fn){this[name]=fn;},setTranslator(t){this.t=t;},
 		async translate() {
 			calls.push(this.t.label);
+			if (options.emptySpecific && this.t.label==='Specific') return [];
 			if (options.fallback && this.t.label==='Specific') throw new Error('specific not available');
 			if (options.select) this.select({}, {1:'first'}, selected=>assert.equal(selected,false));
-			const item = {title:'Study', itemType:options.type || 'journalArticle', DOI:options.noDOI?'':doi, url,
+			const item = {title:'Study', itemType:options.type || 'journalArticle', DOI:options.noDOI?'':options.extractedDOI||doi, url,
 				id:'sensitive', publicationTitle:'Example Journal', notes:['sensitive'],cookie:'sensitive',proxy:'sensitive',
 				creators:[{creatorType:'author',lastName:'Li',payload:'sensitive'}],
 				tags:[{tag:'Research',payload:'sensitive'}],relations:{data:'sensitive'},
@@ -99,7 +115,19 @@ function setup(options = {}) {
 	if (options.link) links.set(url,{libraryID:1,itemKey:options.link});
 	documents.set(1, tab);
 	if (options.create) tab.incognito = true;
+	const updates = new Set();
 	const browser = {tabs:{
+		onUpdated:{addListener:f=>updates.add(f),removeListener:f=>updates.delete(f)},
+		reload:async id=>{
+			calls.push('reload'+id);
+			assert.equal(id,3);
+			if (options.reloadError) throw Error('tab disappeared');
+			if (options.cold) content.Zotero.initDeferred = {promise:new Promise(resolve => {
+				setTimeout(() => {calls.push('init'); content.Zotero.initialized=true;resolve();}, 15);
+			})};
+			if (options.reloadGate) documents.get(id).url='https://kns.cnki.net/verify/home';
+			for (const fn of updates) fn(id,{status:'complete'});
+		},
 		query:async filter=>filter.url ? options.viewers||[] : [tab,{id:2,windowId:3,url:'https://example.invalid/'}],
 		create:async params=>{
 			if (params.openerTabId) {
@@ -113,18 +141,25 @@ function setup(options = {}) {
 			calls.push('create'); assert.equal(params.active,false);assert.equal(params.windowId,options.create?3:1);
 			assert.equal(params.url,options.canonical||url);
 			const created = {...tab,id:3,windowId:params.windowId,active:false,incognito:false,discarded:false,frozen:false,url:params.url};
+			if (options.touched) created.pinned = true;
 			documents.set(3,created);
 			return created;
 		},
-		get:async id=>({...documents.get(id),...(options.redirect ? {url:options.redirect} : {})}),
+		get:async id=>({...documents.get(id),...(options.redirect ? {url:options.redirect} : {}),
+			...(id===4&&options.transit?.length?{url:options.transit.shift()}:{})}),
 		remove:async id=>calls.push('close'+id),
 		onActivated:{addListener:f=>events.add(f),removeListener:f=>events.delete(f)}
 	}};
 	const worker = vm.createContext({URL, setTimeout,clearTimeout,AbortController,TextDecoder,TextEncoder, crypto:require('node:crypto').webcrypto,
 		browser, chrome:{scripting:{executeScript:async ({target,func,args})=>{
 			assert.deepEqual(Array.from(target.frameIds),[0]);
+			if (args[0]==='prepare' && options.freshError) {
+				calls.push('prepare'+target.tabId);
+				if (options.alwaysFails || !calls.includes('reload3')) return [{frameId:0,result:{reason:options.freshError}}];
+			}
 			if(options.detachedPrepare && target.tabId===1 && args[0]==='prepare')throw Error('missing content script');
 			if(options.detachedCommit && args[0]==='commit')return [{frameId:0,result:{reason:'TAB_UNAVAILABLE'}}];
+			if(options.partialTab && target.tabId===1 && args[0]==='prepare')return [{frameId:0,result:{reason:'UNSUPPORTED_ITEM'}}];
 			const result=await vm.runInContext('('+func.toString()+')',content)(...args);
 			return [{frameId:0,result}];
 		}}},
@@ -150,7 +185,7 @@ function setup(options = {}) {
 			calls.push('pdf');
 			assert.equal(init.credentials,'include');
 			assert.equal(init.headers,undefined);
-			const response = new Response(options.pdfBody || '%PDF-1.7\nfixture',{status:options.status || 200,
+			const response = new Response(options.pdfBody || '%PDF-1.7\nfixture\n%%EOF\n',{status:options.status || 200,
 				headers:{'content-type':options.html?'text/html':'application/pdf',
 					...(options.length ? {'content-length':String(options.length)} : {})}});
 			Object.defineProperty(response,'url',{value:options.finalURL || target});
@@ -164,7 +199,7 @@ function setup(options = {}) {
 		if (options.activate) events.forEach(fn=>fn({tabId:3}));
 		return options.revoke ? false : ('ticket' in options ? options.ticket : ticket);
 	});
-	return {run, calls, saved, links, events};
+	return {run, calls, saved, links, events, updates};
 }
 (async()=>{
 	let checks = 0;
@@ -175,6 +210,10 @@ function setup(options = {}) {
 		assert.ok(!f.calls.some(call=>['bypass','cloud','saveItems','updateSession'].includes(call)));
 		assert.ok(!JSON.stringify(actual).includes(ticket));
 		assert.equal(f.events.size,0);
+		assert.equal(f.updates.size,0);
+		if (opts.retried !== undefined) assert.equal(!!actual.retried,opts.retried);
+		assert.ok(f.calls.filter(c=>c.startsWith('reload')).length<=1);
+		assert.ok(f.calls.filter(c=>c==='authorize').length<=1);
 		assert.ok(!JSON.stringify(actual).includes('http'));
 		assert.ok(!JSON.stringify(actual).includes('sensitive'));
 		if (['saved','metadata_only'].includes(expected)) assert.equal(actual.itemKey,key);
@@ -190,6 +229,57 @@ function setup(options = {}) {
 	assert.ok(f.calls.includes('paperloop/append-note'));assert.equal(f.saved.length,0);
 	f=await scenario({url:cnki,noDOI:true,pdf:'https://kns.cnki.net/kcms2/article/download?v=abc'},'saved');
 	assert.equal(f.saved.length,1);await f.run();assert.equal(f.saved.length,1);
+	f=await scenario({url:arxiv,noDOI:true,pdf:''},'saved');
+	assert.equal(f.saved.length,1);
+	await scenario({url:arxiv+'v3',noDOI:true,pdf:'https://arxiv.org/pdf/1706.03762v3.pdf'},'saved');
+	await scenario({url:arxiv,pdf:'',finalURL:'https://arxiv.org/pdf/1810.04805'},'metadata_only','PDF_FAILED');
+	await scenario({url:arxiv,pdf:'',finalURL:'https://arxiv.org.evil.invalid/pdf/1706.03762'},'metadata_only','PDF_FAILED');
+	await scenario({url:arxiv+'v1',pdf:'',finalURL:'https://arxiv.org/pdf/1706.03762v2'},'metadata_only','PDF_FAILED');
+	await scenario({url:arxiv,pdf:'',finalURL:'https://arxiv.org/pdf/1706.03762?other=1'},'metadata_only','PDF_FAILED');
+	const acs='https://pubs.acs.org/ascecg/article/14/49/23195/5478750/Network-Architecture';
+	const main='https://pubs.acs.org/ascecg/article-pdf/14/49/23195/69336844/sc-2026-099794.pdf';
+	const early='https://pubs.acs.org/aaemdr/article/doi/10.1021/acsaenm.6c01439/5474214/Article';
+	const earlyPDF='https://pubs.acs.org/aaemdr/article-pdf/doi/10.1021/acsaenm.6c01439/69253463/em6c01439.pdf';
+	const acsPaper={url:acs,extractedDOI:'10.1021/acssuschemeng.6c09979',pdf:main};
+	await scenario({...acsPaper,expectedPDF:main},'saved');
+	await scenario({...acsPaper,url:early,extractedDOI:'10.1021/acsaenm.6c01439',pdf:'',viewPDF:earlyPDF,expectedPDF:earlyPDF},'saved');
+	await scenario({...acsPaper,url:early},'unrecognized','DOI_MISMATCH');
+	await scenario({...acsPaper,noDOI:true},'unrecognized','DOI_MISMATCH');
+	await scenario({...acsPaper,viewPDF:main,pdf:earlyPDF,expectedPDF:main},'saved');
+	for (const wrong of [earlyPDF,main.replace('acs.org','acs.org.evil.invalid'),main.replace('23195','23196'),main.replace('ascecg','mamobx'),
+		main.replace('article-pdf','article-supplement'),main.replace('.pdf','_si_001.pdf'),main+'?next=https://evil.invalid/']) {
+		await scenario({...acsPaper,pdf:wrong},'metadata_only','NO_PDF_LINK');
+	}
+	await scenario({...acsPaper,finalURL:main.replace('69336844','69999999')},'metadata_only','PDF_FAILED');
+	await scenario({...acsPaper,pdfBody:'%PDF-1.7\ntruncated'},'metadata_only','PDF_FAILED');
+	const primary=acsPaper.extractedDOI;
+	f=await scenario({...acsPaper,primary,emptySpecific:true},'saved');
+	assert.ok(f.calls.includes('Embedded'));
+	f=await scenario({...acsPaper,primary,detectType:'multiple',job:{doi:primary}},'saved');
+	assert.ok(!f.calls.includes('Specific'));
+	f=await scenario({...acsPaper,primary,noTranslator:true,doiTranslator:primary,viewPDF:main},'saved');
+	assert.equal(f.calls.filter(c=>c==='verified-primary').length,1);
+	await scenario({...acsPaper,primary,noTranslator:true,doiTranslator:'10.1021/other'},'unrecognized','NO_TRANSLATOR');
+	f=await scenario({...acsPaper,primary,job:{doi:'10.1021/other'}},'unrecognized','DOI_MISMATCH');
+	assert.ok(!f.calls.includes('authorize')&&!f.calls.includes('create'));
+	f=await scenario({...acsPaper,primary,partialTab:true},'saved');
+	assert.equal(f.calls.filter(c=>c==='create').length,1);
+	assert.equal(f.saved.length,1);
+	f=await scenario({...acsPaper,primary,partialTab:true,job:{openPageOnly:true}},'unrecognized','UNSUPPORTED_ITEM');
+	assert.ok(!f.calls.includes('create'));
+	const order='https://bar.cnki.net/bar/download/order?id=Example_Encoded-Article%3D%3D';
+	await scenario({url:cnki,noDOI:true,pdf:'',viewPDF:order,expectedPDF:order},'saved');
+	for (const wrong of [order+'&redirect=https://evil.invalid',order.replace('/order','/pay'),order.replace('cnki.net','cnki.net.invalid'),order+'&id=other']){
+		await scenario({url:cnki,noDOI:true,pdf:wrong},'metadata_only','NO_PDF_LINK');
+	}
+	await scenario({url:cnki,pdf:order,html:true,pdfBody:'登录后下载'},'login_required','LOGIN_REQUIRED');
+	await scenario({url:cnki,pdf:order,finalURL:order+'changed'},'metadata_only','PDF_FAILED');
+	const cnkiWidget={url:cnki,pdf:order,text:'文章标题 PDF下载 拖动下方拼图完成验证 安全验证'};
+	await scenario({...cnkiWidget,widget:[{bottom:-999985,opacity:'0'}]},'saved');
+	await scenario({...cnkiWidget,widget:[{bottom:200,opacity:'0'}]},'saved');
+	f=await scenario({...cnkiWidget,widget:[{bottom:-999985},{bottom:210}]},'verification_required','VERIFICATION_REQUIRED');
+	assert.ok(!f.calls.includes('authorize')&&!f.calls.includes('create'));
+	await scenario({...cnkiWidget,widget:[{bottom:100}],title:'安全验证 - 中国知网'},'verification_required','VERIFICATION_REQUIRED');
 	const longURL=cnki+'a'.repeat(1800);
 	f=await scenario({url:longURL,noDOI:true,pdf:''},'metadata_only','NO_PDF_LINK');
 	assert.ok(Array.from(f.links.keys()).every(name=>/^agent-v1:[a-f0-9]{64}$/.test(name)));
@@ -216,6 +306,8 @@ function setup(options = {}) {
 		{href:pdf,hidden:true,innerText:'View PDF'},
 		{href:entry,innerText:'View\u00a0PDF'}];
 	const nav={linksOnPage,entry,viewerURL:asset,expectedPDF:asset,pdf:''};
+	f=await scenario({...nav,transit:['edge://newtab/','https://www.sciencedirect.com/redirect']},'saved');
+	assert.equal(f.calls.filter(c=>c==='pdf').length,1);
 	f=await scenario(nav,'saved');
 	assert.deepEqual(f.calls.filter(s=>['view','pdf','close4'].includes(s)),['view','pdf','close4']);
 	f=await scenario({...nav,job:{openPageOnly:true},expectedPDF:entry},'saved');
@@ -248,6 +340,27 @@ function setup(options = {}) {
 	f=await scenario({existingDOI:true},'saved');assert.equal(f.saved.length,0);
 	f=await scenario({hasPDF:true,link:key},'saved');assert.ok(!f.calls.includes('pdf'));
 	f=await scenario({create:true},'saved');assert.ok(f.calls.includes('create')&&f.calls.includes('close3'));
+	for(const freshError of ['UNSUPPORTED_ITEM','NO_TRANSLATOR','TAB_UNAVAILABLE','LOAD_TIMEOUT']) {
+		f=await scenario({create:true,freshError,retried:true},'saved');
+		assert.deepEqual(f.calls.filter(c=>/^(prepare|reload|authorize|create)/.test(c)),['create','prepare3','reload3','prepare3','authorize']);
+		assert.equal(f.saved.length,1);
+	}
+	f=await scenario({create:true,freshError:'NO_TRANSLATOR',cold:true,retried:true},'saved');
+	assert.deepEqual(f.calls.filter(c=>['init','detect','authorize'].includes(c)),['init','detect','authorize']);
+	const fail={create:true,freshError:'NO_TRANSLATOR',alwaysFails:true};
+	f=await scenario({...fail,retried:true},'unrecognized','NO_TRANSLATOR');
+	assert.deepEqual(f.calls.filter(c=>/^(prepare|reload|authorize|create)/.test(c)),['create','prepare3','reload3','prepare3']);
+	assert.equal(f.saved.length,0);
+	f=await scenario({...fail,create:false,retried:true},'unrecognized','NO_TRANSLATOR');
+	assert.deepEqual(f.calls.filter(c=>/^(prepare|reload|authorize|create)/.test(c)),['prepare1','create','prepare3']);
+	await scenario({...fail,retried:true,reloadError:true},'failed','TAB_UNAVAILABLE');
+	await scenario({...fail,retried:true,reloadGate:true},'verification_required','VERIFICATION_REQUIRED');
+	await scenario({...fail,touched:true,retried:false},'unrecognized','NO_TRANSLATOR');
+	for(const [freshError,state] of [['VERIFICATION_REQUIRED','verification_required'],['LOGIN_REQUIRED','login_required'],
+		['DOI_MISMATCH','unrecognized'],['ACCESS_DENIED','access_denied'],['PAGE_CHANGED','page_changed']]) {
+		f=await scenario({create:true,freshError,retried:false},state,freshError);
+		assert.ok(!f.calls.includes('reload3')&&!f.calls.includes('authorize'));
+	}
 	f=await scenario({create:true,activate:true},'saved');assert.ok(!f.calls.includes('close3'));
 	for (const fault of ['detached','detachedError','detachedPrepare','discarded','frozen']) {
 		f=await scenario({[fault]:true,job:{previousItemKey:key}},'saved');

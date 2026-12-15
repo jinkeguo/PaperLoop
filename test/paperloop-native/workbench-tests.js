@@ -54,7 +54,7 @@ async function testWorkbench(win,item,check,root){
  await click('mode');check(!controller.native.hidden&&!controller.enabled,'ending arrangement restores native tree');
  await click('mode');check(controller.native.hidden&&panel.querySelectorAll('[data-id]').length===2,'re-entering retains papers and order');
  const pref=controller.pref,stored=board.load(pref);stored.word={path:zipFile.path,at:new Date().toISOString(),unknown:[]};board.save(pref,stored);await controller.sync(true);
- await click('word');check(panel.querySelector('[data-id]').dataset.id===board.identity(item)&&panel.textContent.includes('首次引用 1'),'Word button reads real DOCX and sorts current collection');
+ await click('word');check(panel.querySelector('[data-id]').dataset.id===board.identity(item)&&panel.querySelector('[data-id] .pl-usage').textContent==='引用 1','Word button reads real DOCX and sorts current collection');
  check(panel.querySelectorAll('[data-id]').length===2&&panel.textContent.includes('未引用'),'uncited items remain in list');
  controller.filters.uncited.click();
  check(panel.querySelectorAll('[data-id]').length===1&&panel.querySelector('.pl-num').textContent==='02','uncited view preserves the collection number');

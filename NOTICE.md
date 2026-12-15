@@ -15,3 +15,7 @@ Current PaperLoop source is in `browser-extension/` and `zotero-plugin/`. The or
 Editor and dependency contributors are acknowledged in [docs/CREDITS.md](docs/CREDITS.md). DOMPurify 3.2.5 is Copyright Cure53 and other contributors, distributed here under its Apache-2.0 option; the notice and license are in `browser-extension/lib/`.
 
 Photographic theme assets have separate upstream licenses and attribution; see [theme sources](browser-extension/images/paperloop-themes/SOURCES.md).
+
+[CNKI and CNKI Refer](https://github.com/l0o0/translators_CN) are included unchanged under AGPL-3.0-or-later. CNKI credits Aurimas Vinckevicius, Xingzhong Lin and jiaojiaodubai. CNKI Refer credits jiaojiaodubai. The sources and license headers are in `browser-extension/paperloop-translators/`.
+
+The Zotero interface uses [Caveat](https://github.com/googlefonts/caveat), [Inter](https://github.com/rsms/inter) and [Newsreader](https://github.com/productiontype/Newsreader). Each font is distributed with its SIL Open Font License 1.1 in `zotero-plugin/fonts/` inside the XPI.

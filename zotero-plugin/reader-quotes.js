@@ -1,4 +1,5 @@
 var PaperLoopReaderQuotes = {
+ t(zh,en){return Zotero.Prefs?.get?.('paperloop.language')==='en'?en:zh;},
 	version: "0.5.1",
 	pluginID: "paperloop-doi-bridge@paperloop.app",
 	stateEndpointPath: "/connector/paperloop/reader-quote-state",
@@ -264,19 +265,19 @@ var PaperLoopReaderQuotes = {
 
 	noteTitle(note) {
 		const title = typeof note.getNoteTitle === "function" ? note.getNoteTitle() : "";
-		return this.normalizeText(title) || "未命名笔记";
+		return this.normalizeText(title) || this.t("未命名笔记","Untitled note");
 	},
 
 	chooseNote(reader, parentItem, notes) {
 		const win = reader && reader._window ? reader._window : null;
-		const paperTitle = this.normalizeText(parentItem.getDisplayTitle()) || "未命名文献";
+		const paperTitle = this.normalizeText(parentItem.getDisplayTitle()) || this.t("未命名文献","Untitled paper");
 		const labels = notes.map(note => this.noteTitle(note));
-		labels.push("＋ 新建 PaperLoop 阅读笔记");
+		labels.push(this.t("＋ 新建 PaperLoop 阅读笔记","＋ New PaperLoop reading note"));
 		const selected = { value: 0 };
 		const accepted = Services.prompt.select(
 			win,
-			"PaperLoop：选择目标笔记",
-			`当前文献：${paperTitle}\n本次会话将记住你的选择。`,
+			this.t("PaperLoop：选择目标笔记","PaperLoop · Choose a note"),
+			this.t(`当前文献：${paperTitle}\n本次会话将记住你的选择。`,`Current paper · ${paperTitle}\nRemembered for this session.`),
 			labels.length,
 			labels,
 			selected
@@ -486,16 +487,16 @@ var PaperLoopReaderQuotes = {
 
 	errorLabel(error) {
 		switch (error && error.message) {
-			case "EMPTY_SELECTION": return "请先选择文字";
-			case "SELECTION_TOO_LONG": return `选区过长（最多 ${this.maxQuoteLength} 字）`;
-			case "SELECTION_POSITION_MISSING": return "选区缺少定位信息";
-			case "PDF_ONLY": return "当前仅支持 PDF";
-			case "LIBRARY_NOT_EDITABLE": return "当前文库不可编辑";
-			case "NOTE_SELECTION_CANCELLED": return "已取消";
-			case "READER_TAB_REQUIRED": return "请在 Zotero 主窗口的 PDF 标签页使用";
-			case "NOTE_EDITOR_UNAVAILABLE": return "无法打开目标笔记";
-			case "NOTE_SERIALIZER_UNAVAILABLE": return "无法生成返回原文链接";
-			default: return "加入失败";
+			case "EMPTY_SELECTION": return this.t("请先选择文字","Select text first");
+			case "SELECTION_TOO_LONG": return this.t(`选区过长（最多 ${this.maxQuoteLength} 字）`,`Limit of ${this.maxQuoteLength} characters`);
+			case "SELECTION_POSITION_MISSING": return this.t("选区缺少定位信息","Selection location missing");
+			case "PDF_ONLY": return this.t("当前仅支持 PDF","Available in PDFs");
+			case "LIBRARY_NOT_EDITABLE": return this.t("当前文库不可编辑","This library is read only");
+			case "NOTE_SELECTION_CANCELLED": return this.t("已取消","Cancelled");
+			case "READER_TAB_REQUIRED": return this.t("请在 Zotero 主窗口的 PDF 标签页使用","Open a PDF tab in the main Zotero window");
+			case "NOTE_EDITOR_UNAVAILABLE": return this.t("无法打开目标笔记","Cannot open this note");
+			case "NOTE_SERIALIZER_UNAVAILABLE": return this.t("无法生成返回原文链接","Cannot create a link to the source");
+			default: return this.t("加入失败","Could not add the excerpt");
 		}
 	},
 
@@ -517,17 +518,17 @@ var PaperLoopReaderQuotes = {
 		button.className = "toolbar-button wide-button";
 		button.setAttribute("data-tabstop", "1");
 		button.setAttribute("data-paperloop-reader-quote", "true");
-		button.textContent = "可编辑摘录";
-		button.title = "以可加粗、可改色的普通文字加入笔记，并保留独立返回原文链接";
+		button.textContent = this.t("可编辑摘录","Editable excerpt");
+		button.title = this.t("以可加粗、可改色的普通文字加入笔记，并保留独立返回原文链接","Add editable text and a separate link back to the PDF");
 		button.addEventListener("click", async clickEvent => {
 			clickEvent.preventDefault();
 			clickEvent.stopPropagation();
 			if (button.disabled) return;
 			button.disabled = true;
-			button.textContent = "正在加入…";
+			button.textContent = this.t("正在加入…","Adding…");
 			try {
 				const result = await this.insertQuote(reader, annotation);
-				button.textContent = result.duplicate ? "已存在" : "已加入可编辑摘录";
+				button.textContent = result.duplicate ? this.t("已存在","Already added") : this.t("已加入可编辑摘录","Excerpt added");
 			}
 			catch (error) {
 				button.textContent = this.errorLabel(error);

@@ -10,7 +10,7 @@ const library={id:'L2',isCollection:()=>false,isLibrary:()=>true,ref:{libraryID:
 const search={id:'S1',isCollection:()=>false,isLibrary:()=>false};
 const pref='paperloop.workbench.v1.2.COLL0001';
 const controller=Object.assign(Object.create(scope.PaperLoopWorkbenchInline.prototype),{
- board:scope.PaperLoopWorkbench,applyVisibility(){},render(){},
+ board:scope.PaperLoopWorkbench,lang:'zh',search:{value:''},applyVisibility(){},render(){},
  pane:{itemsView:{collectionTreeRow:collection},getCollectionTreeRow:()=>collection}
 });
 assert.equal(controller.context().pref,pref,'legacy singular view and pane');

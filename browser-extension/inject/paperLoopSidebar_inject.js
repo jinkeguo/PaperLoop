@@ -129,13 +129,222 @@ Zotero.PaperLoopSidebar = new function () {
 	function draft(text, kind) { if (!host) return; el.draft.textContent = text; el.draft.dataset.state = kind; echo(); }
 	// Only the extension options page can pair or revoke. The sidebar sees a
 	// small display state and can take the user directly to those controls.
+	// Open the controls in the existing closed sidebar. The page cannot read
+	// the scoped status or submit commands through a window message.
+	function mountAgentMenu(){
+		const menu=el.agentMenu=document.createElement('section');
+		menu.className='agent-menu';menu.hidden=true;menu.id='pl-agent-menu';
+		menu.setAttribute('aria-label','Agent');
+		menu.innerHTML=`<header class="am-top">
+			<div><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="m11 3 2.3 6.7L20 12l-6.7 2.3L11 21l-2.3-6.7L2 12l6.7-2.3Z"/><path d="M19 2v6M16 5h6"/></svg><h3>Agent</h3></div>
+			<div><button type="button" data-op="language"></button><button type="button" data-op="close">×</button></div>
+		</header>
+		<div class="am-body">
+			<div class="am-device"><div><strong class="am-title"></strong><p class="am-sub"></p></div><button type="button" data-op="pause"></button></div>
+			<p class="am-tip"></p>
+			<div class="am-setup" hidden>
+				<button type="button" data-op="pairing"></button>
+				<div class="am-pair" hidden><input class="am-code" type="text" maxlength="8" autocomplete="off" spellcheck="false" autocapitalize="characters"><button type="button" data-op="pair"></button></div>
+			</div>
+			<section class="am-grants" hidden><h4></h4><div class="am-rows"></div></section>
+			<section class="am-activity" hidden><h4></h4><div class="am-tasks"></div></section>
+			<p class="am-error" role="status" hidden></p>
+			<div class="am-end" hidden><span></span><button type="button" data-op="forget"></button><button type="button" data-op="cancel"></button><button type="button" data-op="disconnect"></button></div>
+		</div>`;
+		el.footer.before(menu);
+		el.agent.setAttribute('aria-expanded','false');el.agent.setAttribute('aria-controls',menu.id);
+		menu.addEventListener('click',event=>{
+			const button=event.target.closest('button[data-op]');
+			if(!event.isTrusted||!button||menu.hidden||button.disabled)return;
+			const op=button.dataset.op;
+			if(op==='close')return toggleAgentMenu(false);
+			if(op==='language'){changeLanguage();return;}
+			if(op==='pairing'){
+				const pair=menu.querySelector('.am-pair');pair.hidden=!pair.hidden;
+				if(!pair.hidden)menu.querySelector('.am-code').focus();
+				return;
+			}
+			if(op==='disconnect'||op==='cancel'){
+				el.confirmAgent=op==='disconnect';drawAgentMenu(true);return;
+			}
+			if(op==='forget'&&el.confirmAgent)return queryAgentMenu({command:'disconnect'});
+			if(op==='pair'){
+				const code=menu.querySelector('.am-code').value.trim().toUpperCase();
+				if(!/^[0-9A-F]{8}$/.test(code))return agentFeedback(t('请输入 8 位配对码','Enter the 8-character pairing code.'));
+				return queryAgentMenu({command:'pair',code});
+			}
+			const data=el.menuData;
+			if(!data?.connected||!['pause','enable','default'].includes(op))return;
+			queryAgentMenu({command:'control',op,key:button.dataset.key,
+				value:op==='pause'?!data.paused:button.getAttribute('aria-checked')!=='true',revision:data.revision});
+		});
+		menu.addEventListener('keydown',event=>{
+			if(event.key==='Escape'){event.preventDefault();event.stopPropagation();toggleAgentMenu(false);}
+			if(event.target.matches('input'))event.stopPropagation();
+		});
+	}
+	function changeLanguage(){
+		lang=lang==='en'?'zh':'en';
+		browser.storage.local.set({'paperloop:language:v1':lang}).catch(Zotero.logError);
+		render();drawAgentMenu(true);
+	}
+	// Keep open reading tabs in the same language without replacing their editors.
+	browser.storage?.onChanged?.addListener((changes,area)=>{
+		if(area!=='local'||!changes['paperloop:language:v1'])return;
+		const next=changes['paperloop:language:v1'].newValue==='en'?'en':'zh';
+		if(lang===next)return;
+		lang=next;
+		if(host&&state&&el.agentMenu){render();drawAgentMenu(true);}
+	});
+	function toggleAgentMenu(open){
+		if(!el.agentMenu)return;
+		el.settings.hidden=el.picker.hidden=el.backups.hidden=true;
+		el.agentMenu.hidden=!open;el.panel.dataset.agent=open?'open':'closed';
+		el.agent.setAttribute('aria-expanded',String(open));el.confirmAgent=false;
+		el.agentMenu.querySelector('.am-code').value='';el.agentMenu.querySelector('.am-pair').hidden=true;
+		el.menuData=null;el.menuStatusFailed=false;el.menuStamp='';el.menuGeneration=(el.menuGeneration||0)+1;el.menuPending=false;el.agentMenu.removeAttribute('aria-busy');
+		agentFeedback('');
+		if(!open){el.agent.focus({preventScroll:true});return;}
+		drawAgentMenu(true);queryAgentMenu({command:'status',refresh:true});
+		el.agentMenu.tabIndex=-1;el.agentMenu.focus({preventScroll:true});
+	}
+	function agentFeedback(text){
+		const n=el.agentMenu.querySelector('.am-error');n.textContent=text;n.hidden=!text;
+	}
+	async function queryAgentMenu(action={command:'status'}){
+		if(!host||!el.agentMenu||el.agentMenu.hidden||el.menuPending)return;
+		const view=el,ticket=view.menuGeneration,regular=action.command==='status';
+		view.menuPending=true;
+		if(!regular){view.agentMenu.setAttribute('aria-busy','true');agentFeedback('');}
+		try{
+			const result=await browser.runtime.sendMessage({type:'paperloop-agent-menu',...action});
+			if(!result?.ok)throw new Error(result?.error||'OFFLINE');
+			if(view!==el||ticket!==view.menuGeneration)return;
+			if(!regular||!result.connected)view.confirmAgent=false;
+			if(result.connected)view.agentMenu.querySelector('.am-code').value='';
+			if(view.menuStatusFailed){agentFeedback('');view.menuStatusFailed=false;}
+			view.menuData=result;
+			drawAgentMenu();if(!regular)refreshAgent();
+		}catch(error){
+			if(view!==el||ticket!==view.menuGeneration)return;
+			view.menuStatusFailed=regular;
+			const labels={
+				BAD_CODE:['配对码无效，请在 Zotero 重新查看。','Check the code in Zotero.'],
+				PAIRING_REQUIRED:['连接已失效，请在 Zotero 中重新连接。','Reconnect in Zotero.'],
+				JOB_CONFLICT:['分类状态已变化，请核对后重试。','Collections changed. Check the list and try again.'],
+				STORAGE_FAILED:['浏览器本地存储不可用。','Local browser storage is unavailable.']
+			};
+			agentFeedback(t(...(labels[error.message]||['无法连接，请确认 Zotero 已打开。','Open Zotero to reconnect.'])));
+		}finally{
+			if(view===el&&ticket===view.menuGeneration){view.menuPending=false;view.agentMenu.removeAttribute('aria-busy');}
+		}
+	}
+	function drawAgentMenu(force=false){
+		const menu=el.agentMenu;if(!menu||menu.hidden)return;
+		const data=el.menuData||{},connected=!!data.connected;
+		const stamp=JSON.stringify([data,lang,el.confirmAgent]);
+		if(!force&&el.menuStamp===stamp)return;
+		el.menuStamp=stamp;
+		const find=q=>menu.querySelector(q),btn=op=>find('[data-op="'+op+'"]');
+		const make=(parent,tag,cls,text)=>{
+			const n=document.createElement(tag);n.className=cls;
+			if(text!=null)n.textContent=text;parent.append(n);return n;
+		};
+		btn('language').textContent=t('EN','中文');btn('close').setAttribute('aria-label',t('返回笔记','Back to notes'));
+		const offline=data.progress==='offline',paused=data.paused||data.idle;
+		find('.am-title').textContent=!el.menuData?t('正在连接…','Connecting…'):!connected?t('连接 Zotero','Connect to Zotero'):
+			offline?t('等待 Zotero','Waiting for Zotero'):paused?t('已暂停收藏','Collection paused'):
+			data.progress==='running'?t('正在收藏','Saving a paper'):t('已连接 Zotero','Connected to Zotero');
+		find('.am-title').dataset.state=connected&&!paused&&!offline?'on':paused||offline?'paused':'off';
+		find('.am-sub').textContent=[data.browser,data.fingerprint].filter(Boolean).join(' · ');
+		btn('pause').hidden=!connected||data.idle;btn('pause').disabled=offline;
+		btn('pause').textContent=data.paused?t('恢复收藏','Resume'):t('暂停收藏','Pause');
+		const tip=find('.am-tip');
+		tip.textContent=!connected?data.lastReason==='disconnect_unconfirmed'?t('本机已断开，请在 Zotero 确认授权已关闭。','Disconnected here. Check access in Zotero.'):
+			t('在 Zotero 的 PaperLoop 菜单选择分类，点击上方标识对应的浏览器即可。','Choose a collection in the PaperLoop menu in Zotero and connect the browser with this ID.'):
+			offline?t('请打开 Zotero，等待重新连接。','Open Zotero to reconnect.'):
+			data.idle?t('开启一个分类即可恢复收藏。','Turn on a collection to resume.'):
+			data.paused?t('所有分类的新任务已暂停。','New tasks are paused for all collections.'):
+			data.waiting==='access_denied'?t('网站拒绝访问，请在论文页检查网络和访问权限。','Open the article and check your network and access rights.'):
+			data.waiting?t('请在论文页完成登录或验证，再让 Agent 继续。','Sign in or verify on the article page, then ask Agent to resume.'):
+			data.mode==='remember'?t('下次打开 Zotero 时自动连接。','Reconnects when Zotero reopens.'):t('退出 Zotero 后断开。','Disconnects when Zotero quits.');
+		find('.am-setup').hidden=connected||!el.menuData;btn('pairing').textContent=t('使用配对码','Use a pairing code');
+		const code=find('.am-code');code.placeholder=t('8 位配对码','8-character code');code.setAttribute('aria-label',code.placeholder);
+		btn('pair').textContent=t('连接','Connect');
+		find('.am-grants').hidden=find('.am-activity').hidden=find('.am-end').hidden=!connected;
+		find('.am-grants h4').textContent=t('收藏分类','Collections');find('.am-activity h4').textContent=t('最近提取任务','Recent tasks');
+		const rows=find('.am-rows'),tasks=find('.am-tasks'),focused=shadow.activeElement?.dataset;
+		rows.replaceChildren();tasks.replaceChildren();
+		for(const d of data.collections||[]){
+			const row=make(rows,'div','am-row'),name=make(row,'span','am-name',d.collectionName);name.title=d.collectionName;
+			if(d.available===false)make(row,'span','am-site',t('不可写','Read only'));
+			else if(d.enabled!==false){
+				const def=make(row,'button','am-default',d.isDefault?t('默认','Default'):t('设为默认','Set default'));
+				def.type='button';def.dataset.op='default';def.dataset.key=d.collectionKey;def.dataset.active=String(!!d.isDefault);
+				def.setAttribute('aria-label',def.textContent+' · '+d.collectionName);
+				def.disabled=offline||d.isDefault||d.available===false;
+			}
+			const toggle=make(row,'button','am-switch');toggle.type='button';toggle.dataset.op='enable';toggle.dataset.key=d.collectionKey;
+			toggle.title=d.enabled!==false?t('仅关闭此分类，取消尚未写入的任务','Turn off only this collection and cancel pending tasks'):t('开启此分类','Enable this collection');
+			toggle.setAttribute('role','switch');toggle.setAttribute('aria-label',d.collectionName);
+			toggle.setAttribute('aria-checked',String(d.enabled!==false));toggle.disabled=offline||d.enabled===false&&d.available===false;
+		}
+		if(focused?.key)Array.from(rows.querySelectorAll('button')).find(n=>n.dataset.key===focused.key&&n.dataset.op===focused.op)?.focus({preventScroll:true});
+		const labels={saved:['已保存','Saved'],queued:['排队中','Queued'],running:['正在收藏','Saving'],metadata_only:['仅题录','Citation only'],
+			login_required:['等待登录','Sign in'],verification_required:['等待验证','Verify'],access_denied:['访问受限','Access denied'],
+			cancelled:['已取消','Cancelled'],page_changed:['网页已变化','Page changed'],uncertain:['待核对','Check library'],unrecognized:['未识别文献','Unrecognized']};
+		for(const task of data.recent||[]){
+			const card=make(tasks,'article','am-task'),head=make(card,'div','am-head');
+			const needsHelp=task.retried&&['unrecognized','failed'].includes(task.state);
+			const status=make(head,'span','am-state',needsHelp?t('重试后仍失败，请手动处理','Retry failed. Check article'):t(...(labels[task.state]||['未保存','Not saved'])));status.dataset.saved=String(task.hasPDF);
+			make(head,'span','am-site',({acs:'ACS',arxiv:'arXiv',sciencedirect:'ScienceDirect',cnki:t('知网','CNKI')})[task.site]||'');
+			if(task.title)make(card,'div','am-paper',task.title).title=task.title;
+			const foot=make(card,'div','am-foot');make(foot,'span','am-name',task.collectionName);
+			if(task.hasPDF)make(foot,'span','am-pdf',t('本地 PDF','Local PDF'));
+		}
+		if(!tasks.childElementCount)make(tasks,'p','am-tip',t('收藏后可以在这里查看题录和 PDF 的保存结果。','Citation and PDF status will appear here.'));
+		find('.am-end span').textContent=el.confirmAgent?t('断开并清空队列？','Clear the queue?'):t('新增分类请在 Zotero 中授权','Add collections in Zotero');
+		btn('forget').hidden=btn('cancel').hidden=!el.confirmAgent;btn('disconnect').hidden=!!el.confirmAgent;
+		btn('forget').textContent=t('确认断开','Disconnect');btn('cancel').textContent=t('取消','Cancel');
+		btn('disconnect').textContent=t('断开连接','Disconnect');
+	}
+	function localizeMenu(){
+		const labels={
+			'.panel':['PaperLoop 阅读笔记','PaperLoop reading notes'],'.more':['设置','Settings'],'.close':['关闭','Close'],'.minimize':['收起','Minimize'],
+			'.theme-toggle':['选择整体主题','Choose theme'],'.editor':['阅读笔记','Reading notes'],'.notebook-tabs':['笔记与图片','Notes and images'],
+			'.panel-smaller':['缩小面板','Shrink panel'],'.panel-larger':['放大面板','Enlarge panel'],'.backup-close':['关闭备份','Close backups'],
+			'.backups':['备份与恢复','Backup and restore'],'.query':['搜索分类','Search collections']
+		};
+		for(const [q,label] of Object.entries(labels)){
+			const n=shadow.querySelector(q);if(!n)continue;
+			n.setAttribute('aria-label',t(...label));if(n.hasAttribute('title'))n.title=t(...label);
+		}
+		for(const node of el.settings.querySelectorAll('select')){
+			const heading=node.parentNode.querySelector('[data-zh]');if(heading)node.setAttribute('aria-label',heading.textContent);
+		}
+		const names={cowcat:'Cow cat',shiba:'Shiba',iris:'Iris',tide:'Tide',paper:'Paper',sage:'Sage',ink:'Ink',sakura:'Blossom',apricot:'Apricot',lagoon:'Lagoon'};
+		if(lang==='en')shadow.querySelector('.theme-toggle').textContent=(names[el.theme.value]||'Theme')+'⌄';
+		for(const o of el.theme.options)if(!o.dataset.zh&&names[o.value])o.textContent=t(Zotero.PaperLoopThemes.palettes[o.value].name,names[o.value]);
+		[...el.theme.querySelectorAll('optgroup')].forEach((g,i)=>g.label=t(['小动物','自然','纸张'][i],['Animals','Nature','Paper'][i]));
+		el.query.placeholder=t('搜索分类…','Search collections…');
+		el.panel.lang=lang==='en'?'en':'zh-CN';
+		const copy={
+			'.panel-fit':['适应','Fit'],'.panel-size':['窗口','Size'],'.image-import':['添加图片','Add images'],'.backup-open':['备份','Backups'],
+			'.backups h3':['备份与恢复','Backup and restore'],'.backups > p':['自动保留最近 20 个版本。恢复前也会备份当前内容。','The last 20 versions are kept. Your current draft is backed up before restoring.'],
+			'.backup-now':['立即备份','Back up now'],'.backup-remote':['从 Zotero 载入','Load from Zotero'],
+			'.font [value=hand]':['手写 · 楷体','Handwritten'],'.font [value=standard]':['标准 · 清晰','Standard'],
+			'.language':['English','中文']
+		};
+		for(const [q,label] of Object.entries(copy)){const n=shadow.querySelector(q);if(n&&n.textContent!==t(...label))n.textContent=t(...label);}
+		shadow.querySelector('.grip').title=t('拖动窗口','Drag to move');el.resize.title=t('调整窗口大小','Resize panel');
+	}
 	function renderAgent() {
 		const button=el.agent;
 		if(!button)return;
 		const {phase,expiresAt}=el.agentStatus||{phase:'checking'};
 		const mode=expiresAt&&expiresAt<=Date.now()?'off':phase;
 		const labels={
-			checking:['检查中','Checking'], off:['未开启','Off'],on:['已开启','On'],
+			checking:['检查中','Checking'],paused:['已暂停','Paused'], off:['未开启','Off'],on:['已开启','On'],
 			connecting:['连接中','Connecting'],running:['收藏中','Saving'],login:['等待登录','Sign in'],
 			verification:['等待验证','Verify'],offline:['等待连接','Offline'],check_target:['检查分类','Check folder'],
 			access_denied:['网站拒绝访问','Access denied'],storage_failed:['存储不可用','Storage error'],
@@ -146,7 +355,7 @@ Zotero.PaperLoopSidebar = new function () {
 		const caption='Agent · '+label+(until&&mode==='on'?' · '+until+t(' 到期',' end'):'');
 		if(button.textContent!==caption)button.textContent=caption;
 		button.dataset.phase=mode;
-		button.title=mode==='off'?t('点击配对并开启 Agent 收藏','Pair and enable Agent collection'):
+		button.title=mode==='off'?t('打开 Agent 菜单','Open the Agent menu'):
 			mode==='access_denied'?t('请打开论文页，检查网络和访问权限。恢复访问后可让 Agent 继续原任务。','Open the article and check your network and access rights, then ask Agent to resume the task.'):
 			mode==='storage_failed'?t('请检查浏览器本地存储和配置路径是否可写，再重新加载 PaperLoop 扩展。','Check browser storage and profile folder permissions, then reload the PaperLoop extension.'):
 			t('打开 Agent 收藏设置，查看状态或关闭授权','View status or disconnect Agent');
@@ -159,7 +368,7 @@ Zotero.PaperLoopSidebar = new function () {
 			const result=await browser.runtime.sendMessage({type:'paperloop-agent-indicator',command:'status'});
 			view.agentStatus=result?.phase?result:{phase:'unavailable'};
 		}catch(_){view.agentStatus={phase:'unavailable'};}
-		finally{view.agentPending=false;if(el===view)renderAgent();}
+		finally{view.agentPending=false;if(el===view){renderAgent();if(!view.agentMenu?.hidden)queryAgentMenu();}}
 	}
 	function render() {
 		if (!host) return;
@@ -186,6 +395,7 @@ Zotero.PaperLoopSidebar = new function () {
 		el.webpage.checked = state.autoDisplayCategories ? state.autoDisplayCategories.webpage !== false : true;
 		el.panel.hidden = !!state.minimized; el.mini.hidden = !state.minimized;
 		for (const node of shadow.querySelectorAll('[data-zh]')) node.textContent = t(node.dataset.zh,node.dataset.en);
+		localizeMenu();
 		el.editor.dataset.placeholder = t('记下这一页值得留下的想法…\n截图：Win + Shift + S，然后在这里 Ctrl + V\n本地图片：点“添加图片”，或拖入面板\n网页图片：右键 → 添加到 PaperLoop\n最后点“保存到 Zotero”，图文一起保存','Keep an idea worth returning to…\nScreenshot: Win + Shift + S, then Ctrl + V here\nLocal images: Add images, or drop into the panel\nWeb images: right-click → Add to PaperLoop\nSave to Zotero to keep both text and images');
 		imageCount(pendingCount,savedImageCount);if(gallery)gallery.controls();
 		if(flow)flow.update();
@@ -542,14 +752,79 @@ Zotero.PaperLoopSidebar = new function () {
 			links:r=>flow?flow.associated(r):[],onLink:r=>flow.attach(r),onUnlink:(entry,r)=>flow.unlink(entry,r.id),heading:r=>flow?flow.caption(r):r.caption,
 			imageName:r=>flow?flow.imageName(r):r.caption,onRename:(r,name)=>flow.rename(r,name)
 		});
-		flow=new Zotero.PaperLoopFlow(shadow,el.editor,{locked:()=>initializing||!draftReadable||saving||imagesBusy||restoring,editLocked:()=>initializing||!draftReadable||(saving&&!autoSaving)||imagesBusy||restoring,gallery:()=>gallery,changed,refreshGallery:()=>{gallery.setPending(gallery.rawPending||[]);gallery.setSaved(allImages());flow.update();},message});
+		flow=new Zotero.PaperLoopFlow(shadow,el.editor,{t,locked:()=>initializing||!draftReadable||saving||imagesBusy||restoring,editLocked:()=>initializing||!draftReadable||(saving&&!autoSaving)||imagesBusy||restoring,gallery:()=>gallery,changed,refreshGallery:()=>{gallery.setPending(gallery.rawPending||[]);gallery.setSaved(allImages());flow.update();},message});
 		for(const [key,theme] of Object.entries(Zotero.PaperLoopThemes.palettes))if(![...el.theme.options].some(o=>o.value===key)){const option=document.createElement('option');option.value=key;option.textContent=theme.name;el.theme.append(option);}
 		const utility=document.createElement('div');utility.className='panel-tools';utility.innerHTML='<div role="group" aria-label="面板大小"><button type="button" class="panel-smaller" aria-label="缩小面板">−</button><span class="panel-size">窗口</span><button type="button" class="panel-larger" aria-label="放大面板">＋</button><button type="button" class="panel-fit">适应</button></div><div><button type="button" class="image-import">添加图片</button><button type="button" class="backup-open">备份</button></div><input type="file" class="image-files" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>';
 		shadow.querySelector('.context').after(utility);
 		const backups=document.createElement('section');backups.className='backups';backups.hidden=true;backups.setAttribute('aria-label','备份与恢复');backups.innerHTML='<header><h3>备份与恢复</h3><button type="button" class="backup-close" aria-label="关闭备份">×</button></header><p>自动保留最近 20 个版本。恢复前也会备份当前内容。</p><div class="backup-actions"><button type="button" class="backup-now">立即备份</button><button type="button" class="backup-remote">从 Zotero 载入</button></div><div class="backup-list" aria-live="polite"></div><p>本机数据被清空后，可从 Zotero 载入已保存的笔记与图片。</p>';
 		el.panel.append(backups);el.backups=backups;el['backup-list']=backups.querySelector('.backup-list');
 		const extras=document.createElement('style');extras.textContent=`.panel-tools{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:5px 12px 10px;background:var(--bg);flex-shrink:0}.panel-tools>div{display:flex;align-items:center;gap:3px}.panel-tools button{font-size:11px;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--text)}.panel-size{font-size:10px;color:var(--muted);padding:0 3px}.backups{position:absolute;inset:0;z-index:8;background:var(--paper);color:var(--text);padding:20px;display:flex;flex-direction:column;border-radius:inherit}.backups header{display:flex;align-items:center;justify-content:space-between;gap:10px}.backups h3{font-size:16px;margin:0}.backups p{font-size:12px;line-height:1.7;color:var(--muted)}.backup-close{font-size:24px}.backup-actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}.backups button{color:var(--accent);padding:7px;border:1px solid var(--line);border-radius:6px}.backup-list{overflow:auto;flex:1;min-height:0;font-size:12px}.backup-row{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:13px 0;border-top:1px solid var(--line)}.backup-row>div{min-width:0}.backup-row strong{font-size:12px;font-weight:500}.backup-row p{overflow-wrap:anywhere;margin:5px 0}.backup-row button{flex-shrink:0}.editor{position:relative}`;shadow.append(extras);
-		const design=document.createElement('style');design.textContent=Zotero.PaperLoopThemes.css;shadow.append(design);
+		const design=document.createElement('style');design.textContent=Zotero.PaperLoopThemes.css+`
+		.panel{--am-muted:color-mix(in srgb,var(--text) 72%,var(--paper));--am-line:color-mix(in srgb,var(--text) 12%,var(--paper));--am-chip:color-mix(in srgb,var(--text) 5%,var(--paper));--am-ok:#287546;--am-link:#3d709b;--am-wash:#e9f4ff}
+		.panel[data-dark=true]{--am-ok:#82d8a2;--am-link:#b4d9fa;--am-wash:#243d53}
+		.panel .bar{padding-block:8px}
+		.panel .brand{letter-spacing:-.035em}
+		.panel .context .title{font:600 15px/1.45 var(--sans);max-width:61%;letter-spacing:-.015em}
+		.panel .context .meta{font:11px/1.5 var(--sans);letter-spacing:.01em}
+		.panel .context .target{border-color:var(--am-line);font-size:11px;max-width:72%}
+		.panel .panel-tools,.panel .footer{border-color:var(--am-line)}
+		.panel .panel-tools .backup-open,.panel .panel-tools .image-import,.panel .save,.panel .flow-add{border-radius:8px;box-shadow:0 1px 2px #14141414}
+		.panel .panel-tools .backup-open,.panel .flow-add{border:1px solid var(--am-line)}
+		.panel .content,.panel .media-area{border-color:var(--am-line);border-radius:12px}
+		.panel .footer{align-items:center;padding:12px 14px}
+		.panel .save-info{gap:3px;min-width:0}
+		.panel .agent-status{border-radius:6px;text-underline-offset:2px}
+		.panel .footer .agent-status{font-size:12px;font-weight:500;line-height:1.5}
+		.panel .footer .agent-status::after{content:"";width:5px;height:5px;border-right:1.3px solid;border-bottom:1.3px solid;transform:rotate(-135deg);margin:3px 3px 0 0}
+		.panel .footer .agent-status[aria-expanded=true]::after{transform:rotate(45deg);margin-top:-2px}
+		.panel .agent-menu{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;background:var(--paper);color:var(--text);font:13px/1.5 var(--sans);border-top:1px solid var(--am-line);text-align:start;overflow:hidden}
+		.agent-menu[hidden],.agent-menu [hidden],.panel[data-agent=open] :is(.panel-tools,.notebook-tabs,.content,.media-area,.status,.conflict,.save,.draft){display:none!important}
+		.panel[data-agent=open] .context{padding-block:10px;min-height:104px}
+		.panel[data-agent=open] .footer{padding:8px 16px}
+		.agent-menu :is(h3,h4,p){margin:0;padding:0;color:inherit;background:none}
+		.agent-menu button{border:1px solid var(--am-line);background:var(--paper);border-radius:7px;padding:5px 10px;min-height:28px;color:var(--text);font:500 12px/1.4 var(--sans);white-space:nowrap;cursor:pointer}
+		.agent-menu button:hover:not(:disabled){background:var(--am-chip);border-color:color-mix(in srgb,var(--text) 35%,transparent)}
+		.agent-menu button:disabled{cursor:default}
+		.agent-menu[aria-busy=true] button{pointer-events:none}
+		.agent-menu :is(.am-top,.am-top>div,.am-device,.am-pair,.am-row,.am-head,.am-foot,.am-end){display:flex;align-items:center;justify-content:space-between;gap:8px}
+		.agent-menu .am-top{padding:10px 16px;border-bottom:1px solid var(--am-line)}
+		.am-top svg{color:#6e9fc5}
+		.agent-menu .am-top h3{font:600 16px/1.4 var(--sans);letter-spacing:-.02em}
+		.agent-menu [data-op=close]{border:none;font-size:20px;line-height:1;padding:3px 6px}
+		.agent-menu .am-body{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:13px 17px;min-height:0}
+		.am-title{display:flex;align-items:center;gap:8px;font:600 14px/1.5 var(--sans)}
+		.am-title::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--line)}
+		.am-title[data-state=on]::before{background:#5cbf6a;box-shadow:0 0 0 3px #5cbf6a18}
+		.am-title[data-state=paused]::before{background:#cd913d}
+		.agent-menu :is(.am-sub,.am-tip,.am-foot,.am-end,.am-site){color:var(--am-muted);font:12px/1.5 var(--sans)}
+		.agent-menu .am-sub{margin:2px 0 0 16px;font-variant-numeric:tabular-nums}
+		.agent-menu .am-tip{margin-block:8px}
+		.agent-menu h4{font:600 12px/1.5 var(--sans);margin:10px 0 6px;padding-top:9px;border-top:1px solid var(--am-line)}
+		.am-rows,.am-tasks{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+		.am-row{padding:8px 10px;min-height:40px;background:var(--am-chip);border-radius:8px}
+		.am-name{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+		.agent-menu .am-default{border-radius:20px;font-size:11px;min-height:23px;padding:2px 8px;color:var(--am-muted)}
+		.agent-menu .am-default[data-active=true]{background:var(--am-wash);color:var(--am-link);border-color:transparent;opacity:1}
+		.agent-menu .am-switch,.agent-menu .am-switch:hover:not(:disabled){flex:none;position:relative;background:color-mix(in srgb,var(--text) 22%,var(--paper));border-radius:18px;width:32px;height:18px;min-height:18px;border:none;padding:0}
+		.agent-menu .am-switch[aria-checked=true],.agent-menu .am-switch[aria-checked=true]:hover:not(:disabled){background:var(--text)}
+		.am-switch::before{content:"";position:absolute;inset:-6px -3px}
+		.am-switch::after{content:"";position:absolute;top:2px;left:2px;border-radius:50%;background:var(--paper);width:14px;height:14px;box-shadow:0 1px 2px #0002;transition:transform 160ms ease}
+		.am-switch[aria-checked=true]::after{transform:translateX(14px)}
+		.am-task{border:1px solid var(--am-line);padding:9px 11px;border-radius:9px}
+		.am-head{font-size:11px;color:var(--am-muted)}
+		.am-state[data-saved=true]{color:var(--am-ok);font-weight:600}
+		.am-state[data-saved=true]::before{content:"";display:inline-block;height:8px;width:4px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 7px 1px 3px}
+		.am-paper{font:600 13px/1.4 var(--sans);margin:4px 0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+		.am-pdf{font-size:11px;color:var(--am-muted);padding:1px 5px;border-radius:4px;background:var(--am-chip)}
+		.am-end{padding-top:8px}
+		.am-end span{flex:1}
+		.agent-menu :is([data-op=disconnect],[data-op=pairing]){border:0;color:var(--am-link);padding-inline:2px}
+		.agent-menu [data-op=forget],.agent-menu .am-error{color:var(--danger)}
+		.agent-menu .am-error{font-size:12px;margin-top:10px}
+		.agent-menu .am-pair{margin-top:6px}
+		.agent-menu input.am-code{min-width:0;flex:1;padding:6px;color:var(--text);background:var(--paper);border:1px solid var(--am-line);border-radius:6px;font:13px/1.5 var(--mono)}
+		@media(prefers-reduced-motion:reduce){.am-switch::after{transition:none}}
+`;shadow.append(design);
 		const fileInput=utility.querySelector('.image-files');fileInput.onchange=()=>{const files=[...fileInput.files];fileInput.value='';importFiles(files).catch(e=>message(errorText(e),'error'));};
 		utility.querySelector('.image-import').onclick=()=>fileInput.click();utility.querySelector('.backup-open').onclick=showBackups;
 		utility.querySelector('.panel-smaller').onclick=()=>resizePanel(1/1.12);utility.querySelector('.panel-larger').onclick=()=>resizePanel(1.12);utility.querySelector('.panel-fit').onclick=()=>{appearance.width=Math.min(620,innerWidth-24);appearance.height=innerHeight-24;appearance.top=12;appearance.left=null;geometry();persistGeometry();};
@@ -558,27 +833,20 @@ Zotero.PaperLoopSidebar = new function () {
 		shadow.querySelector('.notebook-tabs').onkeydown=e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();setView(activeView==='notes'?'images':'notes',true);}};
 		const bind=(name,fn)=>shadow.querySelector('.'+name).addEventListener('click',fn);
 		el.agent=shadow.querySelector('.agent-status');
-		bind('agent-status',async e=>{
-			if(!e.isTrusted)return;
-			const view=el;
-			try{
-				const response=await browser.runtime.sendMessage({type:'paperloop-agent-indicator',command:'open'});
-				if(response?.ok)return;
-			}catch(_){}
-			if(el===view)message(t('请打开 PaperLoop 扩展选项，在 General 页管理 Agent 收藏。','Open PaperLoop extension options → General to manage Agent collection.'),'error');
-		});
+		mountAgentMenu();
+		bind('agent-status',e=>{if(e.isTrusted)toggleAgentMenu(el.agentMenu.hidden);});
 		refreshAgent();
-		bind('more',()=>{el.settings.hidden=!el.settings.hidden;el.picker.hidden=true;});
-		bind('theme-toggle',()=>{el.settings.hidden=!el.settings.hidden;el.picker.hidden=true;if(!el.settings.hidden)el.theme.focus();});
+		bind('more',()=>{if(!el.agentMenu.hidden)toggleAgentMenu(false);el.settings.hidden=!el.settings.hidden;el.picker.hidden=true;});
+		bind('theme-toggle',()=>{if(!el.agentMenu.hidden)toggleAgentMenu(false);el.settings.hidden=!el.settings.hidden;el.picker.hidden=true;if(!el.settings.hidden)el.theme.focus();});
 		for(const name of ['theme','mode','art','minimizeMode','pet'])el[name].onchange=()=>{appearance[name]=el[name].value;render();geometry();persistGeometry();};
-		bind('target',()=>{el.picker.hidden=!el.picker.hidden;el.settings.hidden=true;if(!el.picker.hidden){loadTargets();el.query.focus();}});
+		bind('target',()=>{if(!el.agentMenu.hidden)toggleAgentMenu(false);el.picker.hidden=!el.picker.hidden;el.settings.hidden=true;if(!el.picker.hidden){loadTargets();el.query.focus();}});
 		bind('close',()=>{dismissedDocumentKey=state.documentKey;api.paperLoopSetPinned(false).catch(Zotero.logError);sidebar.close();});
 		bind('minimize',()=>setMinimized(true));bind('save',()=>sidebar.save());bind('remote',()=>loadRemote().catch(e=>message(errorText(e),'error')));
 		bind('local',()=>keepLocal().catch(e=>message(errorText(e),'error')));
 		bind('refresh',()=>{loadTargets();pendingImages();});bind('reset',()=>{appearance={...appearance,width:480,height:760,left:null,top:24};geometry();persistGeometry();});
 		bind('copy',()=>navigator.clipboard.writeText(el.editor.innerText).then(()=>message(t('文字已复制；图片仍保留在笔记和草稿中','Text copied; images remain in the note and draft.'),'ready'),e=>message(errorText(e),'error')));
 		bind('recover',showBackups);
-		bind('language',()=>{lang=lang==='en'?'zh':'en';browser.storage.local.set({'paperloop:language:v1':lang}).catch(Zotero.logError);render();});
+		bind('language',changeLanguage);
 		el.font.onchange=()=>{appearance.font=el.font.value;render();persistGeometry();};el.query.oninput=results;
 		for(const input of [el.literature,el.webpage])input.onchange=async()=>{
 			const token=generation, previous={...state.autoDisplayCategories};
@@ -601,7 +869,7 @@ Zotero.PaperLoopSidebar = new function () {
 			gallery.setSaved(allImages());gallery.open('saved:'+img.dataset.attachmentKey);
 		};
 		el.mini.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setMinimized(false);}};
-		shadow.addEventListener('keydown',e=>{if(!gallery.viewer.hidden)return;if(e.key==='Escape'){el.settings.hidden=true;el.picker.hidden=true;el.backups.hidden=true;flow.linking=false;flow.update();}if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();sidebar.save();}});
+		shadow.addEventListener('keydown',e=>{if(!gallery.viewer.hidden)return;if(e.key==='Escape'){if(!el.agentMenu.hidden){toggleAgentMenu(false);return;}el.settings.hidden=true;el.picker.hidden=true;el.backups.hidden=true;flow.linking=false;flow.update();}if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();sidebar.save();}});
 		drag(el.bar,'move');drag(el.resize,'resize');drag(el.mini,'mini');
 		(document.body||document.documentElement).append(host);window.addEventListener('resize',geometry);
 	}
@@ -774,6 +1042,13 @@ Zotero.PaperLoopSidebar = new function () {
 	document.addEventListener('visibilitychange',()=>{if(document.hidden)persist().catch(Zotero.logError);else{refreshAgent();refresh(true);}});
 	window.addEventListener('focus',()=>refresh(true));
 	browser.runtime.onMessage.addListener(messageData=>{
+		if(messageData?.type==='paperloop-agent-open'&&window.top===window){
+			return (async()=>{
+				if(!host||state.documentKey!==currentKey())await sidebar.show({documentKey:currentKey(),title:document.title});
+				if(!host)return {ok:false};
+				if(state.minimized)setMinimized(false);toggleAgentMenu(true);return {ok:true};
+			})();
+		}
 		if(!messageData||messageData.type!=='paperloop:image-status'||messageData.documentKey!==currentKey())return;
 		(async()=>{
 			if(messageData.show&&!host)await this.show({documentKey:currentKey(),title:document.title,view:messageData.gallery?'images':'notes'});

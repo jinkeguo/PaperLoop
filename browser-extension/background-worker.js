@@ -57,6 +57,7 @@ try {
 			"botBypass.js",
 			"itemSaver_background.js",
 			"translators.js",
+			"paperloop-cnki-catalog.js",
 			"cachedTypes.js",
 			"errors_webkit.js",
 			"zotero-google-docs-integration/api.js",

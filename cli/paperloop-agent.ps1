@@ -4,11 +4,11 @@ Queue one article in PaperLoop or inspect its collection job (PowerShell 5.1+).
 .EXAMPLE
 .\paperloop-agent.ps1 status
 .EXAMPLE
-.\paperloop-agent.ps1 collect -Url 'https://www.sciencedirect.com/science/article/pii/S0957417424010339' -WaitSeconds 30
+.\paperloop-agent.ps1 collect -Url 'https://www.sciencedirect.com/science/article/pii/S0957417424010339' -Quick
 .EXAMPLE
 .\paperloop-agent.ps1 collect -Url 'https://www.sciencedirect.com/science/article/pii/S0957417424010339' -CollectionKey ABCD1234
 .EXAMPLE
-.\paperloop-agent.ps1 save-page -Url 'https://www.sciencedirect.com/science/article/pii/S0957417424010339' -WaitSeconds 30
+.\paperloop-agent.ps1 save-page -Url 'https://www.sciencedirect.com/science/article/pii/S0957417424010339' -Quick
 .EXAMPLE
 .\paperloop-agent.ps1 job -JobID 0123456789abcdef0123456789abcdef
 #>
@@ -20,12 +20,14 @@ param(
     [string]$RequestID,
     [string]$ProfilePath,
     [string]$WaitSeconds = '0',
-    [string]$CollectionKey
+    [string]$CollectionKey,
+    [switch]$Quick
 )
 $ErrorActionPreference = 'Stop'
 $client = $null
 $failure = $null
 $exitCode = 0
+$elapsed = $null
 $trackedJob = $null
 $trackedRequest = $null
 $pendingStates = @('queued', 'running')
@@ -116,11 +118,42 @@ function Invoke-PaperLoopAgent([hashtable]$Payload, [int]$PollTimeoutMs = 0) {
             $reply.state -isnot [string] -or $reply.state -cnotin ($pendingStates + $finalStates)) {
             Stop-PaperLoopAgent 'INVALID_RESPONSE' $invalid $status
         }
+        if ($Payload.action -ne 'agent-status') {
+            if ($null -ne $reply.blockedBy -or $null -ne $reply.blockedReason) {
+                if ($reply.state -cne 'queued' -or $reply.blockedBy -isnot [string] -or
+                    $reply.blockedBy -cnotmatch '^[a-fA-F0-9]{32}\z' -or $reply.blockedBy -eq $reply.jobID -or
+                    $reply.blockedReason -isnot [string] -or $reply.blockedReason -cnotin @('verification_required','login_required')) {
+                    Stop-PaperLoopAgent 'INVALID_RESPONSE' $invalid $status
+                }
+            }
+            if (($null -ne $reply.retried -and $reply.retried -isnot [bool]) -or
+                ($null -ne $reply.hasPDF -and $reply.hasPDF -isnot [bool]) -or
+                ($null -ne $reply.hasSnapshot -and $reply.hasSnapshot -isnot [bool])) {
+                Stop-PaperLoopAgent 'INVALID_RESPONSE' $invalid $status
+            }
+        }
         return $reply
     } finally {
         if ($response) { $response.Dispose() }
         $cancel.Dispose()
         $content.Dispose()
+    }
+}
+
+function Get-PaperLoopNextAction($Job) {
+    if ($Job.blockedBy) { return 'handle_blocker' }
+    if ($Job.state -in $pendingStates) { return 'check_job' }
+    if ($Job.retried -eq $true -and $Job.state -in @('unrecognized','failed','page_changed')) { return 'ask_user' }
+    if ($Job.state -eq 'saved' -and $Job.hasPDF -eq $true) { return 'done' }
+    switch ($Job.state) {
+        'verification_required' { return 'verify_in_browser' }
+        'login_required' { return 'sign_in' }
+        'access_denied' { return 'check_access' }
+        'uncertain' { return 'check_library' }
+        'cancelled' { return 'stopped' }
+        'failed' { return 'inspect_error' }
+        { $_ -in @('metadata_only','saved') } { return 'check_pdf' }
+        default { return 'check_article' }
     }
 }
 
@@ -133,6 +166,12 @@ try {
     if ($WaitSeconds -notmatch '^[0-9]{1,3}$' -or [int]$WaitSeconds -gt 300 -or
         ($PSBoundParameters.ContainsKey('WaitSeconds') -and $Action -notin @('collect','save-page','resume','job'))) {
         Stop-PaperLoopAgent 'INVALID_ARGUMENT' '-WaitSeconds accepts 0 to 300 with collect, save-page, resume, or job.'
+    }
+    if ($Quick) {
+        if ($PSBoundParameters.ContainsKey('WaitSeconds') -or $Action -notin @('collect','save-page','resume','job')) {
+            Stop-PaperLoopAgent 'INVALID_ARGUMENT' 'Use -Quick instead of -WaitSeconds with collect, save-page, resume, or job.'
+        }
+        $WaitSeconds = '8'
     }
     $payload = @{action=$commands[$Action]}
     if ($Action -eq 'save-page') { $payload.openPageOnly = $true }
@@ -198,13 +237,21 @@ try {
     $client.DefaultRequestHeaders.Add('X-PaperLoop-CLI-Token', $connection.token)
     $client.DefaultRequestHeaders.Add('Zotero-Allowed-Request', '1')
 
-    $result = Invoke-PaperLoopAgent $payload
+    # Quick shares one local time budget between submission and read-only checks.
+    # An unacknowledged write must never be automatically resubmitted.
+    $elapsed = [Diagnostics.Stopwatch]::StartNew()
+    if ($Quick) {
+        $result = Invoke-PaperLoopAgent $payload ([int]$WaitSeconds * 1000)
+        if ($null -eq $result) {
+            Stop-PaperLoopAgent 'REQUEST_TIMEOUT' 'No reply within the quick budget. Check the job before retrying. Delivery is unknown.'
+        }
+    } else { $result = Invoke-PaperLoopAgent $payload }
     if ($Action -ne 'status') {
         $trackedJob = $result.jobID
         if ($Action -eq 'save-page') { $CollectionKey = $result.collectionKey }
         $budget = [int]$WaitSeconds * 1000
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        while ($budget -gt 0 -and $result.state -in $pendingStates) {
+        $clock = if ($Quick) { $elapsed } else { [Diagnostics.Stopwatch]::StartNew() }
+        while ($budget -gt 0 -and $result.state -in $pendingStates -and !$result.blockedBy) {
             $remaining = $budget - $clock.ElapsedMilliseconds
             if ($remaining -le 0) { break }
             Start-Sleep -Milliseconds ([Math]::Min([long]750, $remaining))
@@ -214,17 +261,20 @@ try {
             if ($null -eq $updated) { break }
             $result = $updated
         }
-        if ($budget -gt 0 -and $result.state -in $pendingStates) {
+        if ($budget -gt 0 -and $result.state -in $pendingStates -and !$result.blockedBy) {
             $result | Add-Member -NotePropertyName waitTimedOut -NotePropertyValue $true -Force
         }
         if ($trackedRequest) { $result | Add-Member -NotePropertyName requestID -NotePropertyValue $trackedRequest -Force }
-        if ($result.state -in @('login_required','verification_required','access_denied','page_changed','unrecognized','failed','uncertain') -or
+        $result | Add-Member -NotePropertyName elapsedMs -NotePropertyValue $elapsed.ElapsedMilliseconds -Force
+        $result | Add-Member -NotePropertyName nextAction -NotePropertyValue (Get-PaperLoopNextAction $result) -Force
+        if ($result.blockedBy -or $result.state -in @('login_required','verification_required','access_denied','page_changed','unrecognized','failed','uncertain') -or
             ($result.state -eq 'cancelled' -and $Action -ne 'cancel')) { $exitCode = 2 }
     }
 } catch {
     if (!$failure) { $failure = [ordered]@{ok=$false; error='CLIENT_ERROR'; message='Cannot complete this command. Check the profile, plugin version, and parameters.'} }
     if ($trackedRequest) { $failure.requestID = $trackedRequest }
     if ($trackedJob) { $failure.jobID = $trackedJob }
+    if ($elapsed) { $failure.elapsedMs = $elapsed.ElapsedMilliseconds }
     $result = $failure
     $exitCode = 1
 } finally {

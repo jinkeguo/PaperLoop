@@ -59,7 +59,7 @@ vm.runInContext(bootstrap, context, {filename: 'bootstrap.js'});
 
 	await context.startup({
 		id: 'paperloop-doi-bridge@paperloop.app',
-		version: '0.5.14',
+		version: '0.5.15',
 		rootURI: 'test://paperloop/'
 	});
 	assert.equal(calls.some(call => call[0] === 'error'), false);
@@ -84,7 +84,7 @@ vm.runInContext(bootstrap, context, {filename: 'bootstrap.js'});
 		['paperloop-doi-bridge@paperloop.app']
 	);
 	else assert.equal(calls.filter(call=>call[0]==='reader-public-unregister').length,1);
-	await context.startup({id:'paperloop-doi-bridge@paperloop.app',version:'0.5.14',rootURI:'test://paperloop/'});
+	await context.startup({id:'paperloop-doi-bridge@paperloop.app',version:'0.5.15',rootURI:'test://paperloop/'});
 	assert.equal(Object.keys(context.Zotero.Server.Endpoints).length,13);
 	context.shutdown();
 	assert.equal(Object.keys(context.Zotero.Server.Endpoints).length,0);

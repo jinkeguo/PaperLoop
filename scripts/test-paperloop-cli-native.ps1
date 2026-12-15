@@ -20,7 +20,7 @@ function Write-CLIReport($result) {
  [IO.File]::WriteAllText((Join-Path $root 'cli-report.json'),($result | ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))
 }
 try {
- $s=RunCLI status;Check ($s.pluginVersion -eq '0.5.14') 'connect and status'
+ $s=RunCLI status;Check ($s.pluginVersion -eq '0.5.15') 'connect and status'
  $s=RunCLI targets;Check ($s.libraries.Count -gt 0) 'discover targets'
  $s=RunCLI list;Check ($s.rows.Count -eq 2) 'list current scope'
  $keys=$f.keys -join ','

@@ -8,8 +8,16 @@ let count=10, note=null, linked=true, attachments=[], creations=0;
 const parent={id:1,key:'PARENT01',libraryID:1,getField:()=>document.title,isRegularItem:()=>true};
 const target={targetID:'C1',name:'evtol 低空',path:'我的文库 / evtol 低空',libraryID:1};
 window.browser={
- storage:{local:{async get(keys){keys=keys===null?Object.keys(memory):typeof keys==='string'?[keys]:keys;return Object.fromEntries(keys.filter(k=>k in memory).map(k=>[k,memory[k]]));},async set(value){Object.assign(memory,structuredClone(value));},async remove(key){delete memory[key];}}},
+ storage:{onChanged:{addListener(fn){fixture.storageChanged=fn;}},local:{async get(keys){keys=keys===null?Object.keys(memory):typeof keys==='string'?[keys]:keys;return Object.fromEntries(keys.filter(k=>k in memory).map(k=>[k,memory[k]]));},async set(value){Object.assign(memory,structuredClone(value));},async remove(key){delete memory[key];}}},
  runtime:{getURL:path=>location.origin+'/'+path,onMessage:{addListener:fn=>listeners.push(fn)},async sendMessage(input){
+   if(input?.type==='paperloop-agent-menu'){
+    const data=fixture.agentData||{ok:true,connected:false,browser:'Edge'};
+    if(input.command==='control'){
+     if(input.op==='pause')data.paused=input.value;
+     if(input.op==='enable')data.collections.find(d=>d.collectionKey===input.key).enabled=input.value;
+    }
+    return structuredClone(data);
+   }
    if(input?.type==='paperloop-agent-indicator'){
     if(input.command==='open'){fixture.agentOptionsOpened=true;return {ok:true};}
     return fixture.agentIndicator||{phase:'off'};

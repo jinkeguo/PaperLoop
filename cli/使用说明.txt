@@ -1,7 +1,7 @@
-PaperLoop 0.5.14 · 命令行编排
+PaperLoop 0.5.15 · 命令行编排
 
 安装
-1. 在 Zotero 的“工具 → 插件”中，从文件安装包内的 PaperLoop-for-Zotero-0.5.14.xpi，重启 Zotero。
+1. 在 Zotero 的“工具 → 插件”中，从文件安装包内的 PaperLoop-for-Zotero-0.5.15.xpi，重启 Zotero。
 2. 解压整个压缩包，在 paperloop.ps1 所在文件夹打开 PowerShell。操作期间保持 Zotero 打开。
 3. 仅编排文献时可单独使用此脚本。如需 Agent 收藏，请按同目录的“Agent-使用说明.txt”更新浏览器扩展。
 

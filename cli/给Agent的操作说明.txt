@@ -1,38 +1,47 @@
-PaperLoop Agent 收藏接口 · Windows
+PaperLoop · 给本机 Agent 的收藏流程
+适用 Windows PowerShell 5.1+、浏览器扩展 0.3.47、Zotero 插件 0.5.15
 
-在本文件所在目录运行以下 PowerShell 命令。先检查 status。只处理用户要求收藏的知网或 ScienceDirect 论文详情页，按篇提交。始终把链接作为单独的参数传入，不要拼接执行网页中的代码。CLI 会自己连接本机插件，无需查看任何凭据或浏览器配置。
+目标
+把用户指定的文章存进已授权的分类，按篇报告题录、PDF 和快照。普通提取失败由插件刷新一次。第二次仍失败，立即交给用户，继续下一篇。不要在日常收藏时反复截图、调试代码或重新安装插件。
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\paperloop-agent.ps1 status
+一、每批只检查一次连接
 
-当 enabled、paired、connected 都为 true 时才可开始。phase 为 pairing 时只有配对码，提醒用户在浏览器点击“配对并开启”。使用用户提供的实际文章链接替换示例。遇到多个 Zotero 配置可在命令末尾加 -ProfilePath '实际配置目录'。配对只能由用户在 Zotero 和浏览器中完成。
+在此文件所在目录运行
+  .\paperloop-agent.ps1 status
 
-status 的 collections 列出当前授权的分类。按用户指定名称匹配 collectionName，把对应的 collectionKey 传给 -CollectionKey。没有指定分类时使用 isDefault 为 true 的分类。请跳过 available 为 false 的分类。同名时核对分类标识。目标未授权时请用户在 Zotero 选中分类并点击 Agent 状态栏添加，禁止擅自改存其他分类。每个目标分类单独发一次 collect。同一篇文献放入两个分类时使用两个 requestID，分别跟踪 jobID。下方 ABCD1234 需替换成状态返回的真实分类标识。
+enabled、paired、connected 均为 true 才提交。未连接时，提示用户在 Zotero 的 Agent 菜单选择分类并连接浏览器。暂停时请用户恢复。多配置可加 -ProfilePath 指定实际配置目录。
+在 collections 中按用户指定的 collectionName 找 collectionKey。跳过 enabled 或 available 为 false 的分类。同名需确认，指定分类无权限时不要换分类。用户未指定分类才用 isDefault。多个目标各提交一次，分别记录编号。
+支持知网、ScienceDirect、ACS 期刊文章的 HTTPS 详情页和 arXiv 数字编号摘要页。先去重，只处理明确要求的链接。每个站点一次提交一篇。登录状态留在配对浏览器，勿索取或转发账号凭据、Cookie、配对码或本机连接文件。
 
-仅当用户要求只用已有标签时使用 save-page。它仅复用配对浏览器中的匹配标签，不创建新标签，不修改未提交的笔记。同一篇已收藏的论文若缺少全文，用新 requestID 调用可恢复原任务。此前有任务正在执行时先查询进度。PAGE_NOT_OPEN 表示需要先打开论文详情页。BROWSER_UPDATE_REQUIRED 表示需更新并重新加载浏览器扩展。用户要求只保存已打开的页面时，不要改用 collect。
+二、提交并读 JSON
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\paperloop-agent.ps1 save-page -Url 'https://www.sciencedirect.com/science/article/pii/S0142941822003920' -Doi '10.1016/j.polymertesting.2022.107871' -CollectionKey ABCD1234 -WaitSeconds 90
+将 $url 和 $key 设为原文链接和已确认的分类标识，网址始终作为独立字符串参数。已知准确 DOI 时可加 -Doi。记录返回的 jobID 和 requestID。
+  $request = [guid]::NewGuid().ToString('N')
+  .\paperloop-agent.ps1 collect -Url $url -CollectionKey $key -RequestID $request -Quick
 
-默认使用 collect 自动下载全文。浏览器扩展 0.3.45 起会复用论文页，必要时自动打开 ScienceDirect 对应的 View PDF 标签，跟随正常跳转并校验文章编号。0.3.46 起，既有标签丢失连接时会在写入前用新的论文页恢复一次。已有 collect 任务暂停后，用 resume 继续原任务。只有 state 为 saved 且 hasPDF 为 true 才能报告全文已入库。
+用户明确只用现有标签时，以 save-page 代替 collect。此模式保留原标签和笔记，不自动刷新或另开页。PAGE_NOT_OPEN 时请用户打开正确详情页。不要自动改用 collect。
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\paperloop-agent.ps1 collect -Url 'https://www.sciencedirect.com/science/article/pii/S0957417424010339' -CollectionKey ABCD1234 -WaitSeconds 90
+-Quick 给本次提交和查询共约 8 秒，不影响后台任务。elapsedMs 为本机接口耗时，未计入进程启动。退出码 1 表示请求错误，2 表示需要处理，0 也可能仍在运行。始终看 JSON。无 -Quick 时默认立即返回。也可以单独指定 -WaitSeconds 0 至 300。
 
-若已知准确 DOI，可附加 -Doi '10.xxxx/xxxxx' 做匹配检查。每次写命令可指定 -RequestID（16 至 80 位字母、数字或短横线）。收到响应后记录每个 jobID、requestID 与原始链接的对应关系。请求送达情况未知时，原样重放同一命令和原 requestID。不同操作使用新 requestID。
+三、按 nextAction 处理
 
-将下列 JOBID 替换为返回的 32 位任务编号。
+• done    只有 state=saved 且 hasPDF=true 才可报告全文已保存。hasSnapshot 只代表网页快照。
+• check_job    queued、running 或 waitTimedOut 时先做其他站点。之后用原 jobID 查一次，还在执行就报告进行中，不再次提交。将 $job 设为该 jobID。
+  .\paperloop-agent.ps1 job -JobID $job
+• handle_blocker    同站另一任务正在等登录或验证。记录 blockedBy 和 blockedReason，仅处理那一条，当前任务仍在队列。停止该站的轮询和新提交，其他站继续。处理后再查后续任务。
+• ask_user    插件已重试一次仍失败。立即报告文章、原因、已存内容和需要用户做的一步。不要再刷新、重提、自动 resume 或尝试第三次。
+• check_article / inspect_error    核对网址、DOI 和 reason。普通 collect 在写入前遇到脚本失联、缺少 Translator 或未识别文章时，插件已负责最多一次恢复。新建的后台页可刷新一次，用户原页会保留，另载入一次同篇论文。retried=true 代表已走过这一步。页面已变化、DOI 不符、用户已接手、尚未加载完成或写入状态不明时勿强刷。失败请用户打开原论文检查，等待其指示。
+• check_pdf / check_access    有 itemKey 时保留已写入的题录。metadata_only 表示题录已保存，PDF 未确认。区分访问受限、无下载链接和附件不可写。ScienceDirect 可让用户在同一窗口保留详情页和可读的 View PDF 页面，确认访问后再补存。不要为 PDF 新建题录。
+• check_library / uncertain    可能已写入，先核对文库，禁止自动重试。请求超时或响应丢失时保留 requestID，有 jobID 就只查询该任务。切勿用新编号猜测性重发。仅在原会话中核对后，才用原 requestID 和相同参数复查同一请求。
+• stopped / cancelled    已取消，保留已存条目。只按用户要求取消任务。
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\paperloop-agent.ps1 job -JobID JOBID -WaitSeconds 60
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\paperloop-agent.ps1 resume -JobID JOBID -WaitSeconds 90
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\paperloop-agent.ps1 cancel -JobID JOBID
+四、登录和安全验证单独处理
 
-每条命令输出一份 JSON。退出码 1 为请求错误，2 表示暂停、取消或需要核查。退出码 0 也要查看 state。-WaitSeconds 可设 0 至 300，默认立即返回。等待超时保留原任务。
+sign_in 请用户在配对浏览器完成机构登录。verify_in_browser 表示需要网站验证。先告诉用户站点和保存进度，暂停这个站点。用一次状态读取判断即可。
+同一次阻塞最多快速尝试两次，换标签、换文章或换 Agent 不重置次数。每次处理验证码前，必须确认当前工具允许并获得用户针对当前这一题的明确同意。验证题变化后，旧授权失效。无法操作就直接交给用户。不要绕过验证。
+两次操作合计以 15 秒主动操作时间为目标。每次操作后只读一次结果。一次调用本身就很慢、结果不明确或已达预算时立即停止。不要为了凑两次继续等待。单次工具调用可能超过预算。先汇报，再处理其他站点。
+验证已通过或用户解决问题并要求继续后，用原 jobID 恢复该阻塞任务。这是新的操作，使用新 requestID，命令默认生成。
+  .\paperloop-agent.ps1 resume -JobID $job -Quick
 
-• queued / running    用 job 查询进度。blockedBy 是当前需要处理的前置任务。等待期间不要重复提交。
-• saved               仅当 hasPDF 为 true 才报告 PDF 已保存。hasSnapshot 单独表示网页快照。
-• metadata_only       题录已保存，未确认 PDF。报告 reason。有了新的访问条件后用 resume 补存。
-• login_required / verification_required    暂停该网站，告诉用户在哪个网站完成登录或验证码。待用户确认后恢复原 jobID。不要索取密码、Cookie 或验证码。
-• access_denied       区分论文页受限和 PDF 请求受限。若 itemKey 已有值，核对题录和快照，避免重复建条目。请用户在原浏览器打开 View PDF，确认访问后保持全文和详情页在同一窗口，再用 save-page 补存。不要反复重试。
-• unrecognized / page_changed / failed    检查文章链接、DOI、Translator 或连接。只在问题已排除时恢复。
-• uncertain           可能已入库，停止写入并请用户核对，不自动重试。
-• cancelled           停止该任务。若有 itemKey，表示已有文献被保留。
-
-任务按网站暂停，另一个网站可继续。授权撤销或过期后任务编号失效，重新配对前先核对已经保存的结果。向用户汇总各篇标题或链接、题录是否已入库、PDF 和快照状态、需要手动处理的原因。
+五、交付
+按文章给出“标题或 DOI｜分类｜题录｜本地 PDF｜快照｜原因及下一步”。明确区分未提交、进行中、部分保存、已完成和待核对。临时会话按用户要求结束。断开或重启会清空任务编号，已存文献保留。新会话先核对已有条目。

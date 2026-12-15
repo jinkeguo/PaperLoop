@@ -261,22 +261,89 @@ let PageSaving = {
 			(document.body?.innerText || '').slice(0,240));
 	},
 
-	// Called only in this extension's isolated main frame. Keep the translated
-	// item here until the worker rechecks the live authorization and target.
+	// Some publishers keep their verification widget mounted and position
+	// it outside the document. Its instructions still appear in innerText.
+	_paperLoopAgentChallenge(text) {
+		const challenge = /Are you a robot\?|Verify you are human|请完成安全验证|拖动下方拼图|请先完成验证/i;
+		if (!challenge.test(text)) return false;
+		if (!document.createTreeWalker || !document.body) return true;
+		const nodes = document.createTreeWalker(document.body, 4);
+		let found = false;
+		while (nodes.nextNode()) {
+			const node = nodes.currentNode;
+			const el = node.parentElement;
+			if (!el || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName) || !challenge.test(node.nodeValue)) continue;
+			found = true;
+			const rect = el.getBoundingClientRect();
+			if (!rect.width || !rect.height || rect.bottom + window.scrollY <= 0 || rect.right + window.scrollX <= 0) continue;
+			if (el.checkVisibility && !el.checkVisibility({opacityProperty:true, visibilityProperty:true})) continue;
+			let hidden = false;
+			for (let n=el; n; n=n.parentElement) {
+				const style = window.getComputedStyle(n);
+				if (n.hidden || style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') { hidden=true; break; }
+			}
+			if (!hidden) return true;
+		}
+		// If the prompt spans text nodes and cannot be located, pause.
+		return !found;
+	},
+
 	_paperLoopAgentBlock(url) {
 		if (document.location.href !== url || window.top !== window) return 'PAGE_CHANGED';
 		const title = (document.title || '').trim();
 		const text = (document.body?.innerText || '').slice(0, 2500);
 		if (this._paperLoopPageState().verification
 				|| /^(请稍候|安全验证|Just a moment|Attention required|Are you a robot|Verify you are human|Security Check)/i.test(title)
-				|| /Are you a robot\?|Verify you are human|请完成安全验证|拖动下方拼图|请先完成验证/i.test(text)) return 'VERIFICATION_REQUIRED';
-		if (/^(?:Sign in|Log in|Login|登录|用户登录|机构登录|统一身份认证)(?:$|\s|[-–—|｜])/i.test(title)
+				|| this._paperLoopAgentChallenge(text)) return 'VERIFICATION_REQUIRED';
+		if (/^(?:Sign in|Log in|Login|登录|用户登录|机构登录|统一身份认证|中国知网\s*[-–—|｜]\s*登录)(?:$|\s|[-–—|｜])/i.test(title)
 				|| /(?:请先登录后|请登录后(?:访问|查看|下载)|请使用机构账号登录|Sign in to (?:continue|access this article)|Login required)/i.test(text)) return 'LOGIN_REQUIRED';
 		if (this._paperLoopPublisherDenied() || /^(?:Access denied|Forbidden|拒绝访问|访问受限|403\b)/i.test(title)
 				|| /(?:Your (?:institution|organization) does not have access|没有(?:全文|下载|访问)权限|您暂无访问权限)/i.test(text)) return 'ACCESS_DENIED';
 		return null;
 	},
 
+	// Use the publisher's primary citation, never a DOI in the bibliography.
+	// The worker and the native writer independently check any DOI supplied by the caller.
+	_paperLoopPrimaryDOI(url) {
+		const host = new URL(url).hostname;
+		const acs = host === 'pubs.acs.org';
+		if (!acs && !/^(?:www\.)?sciencedirect\.com$/i.test(host)) return '';
+		const selectors = acs
+			? ['.citation-doi a[href^="https://doi.org/10.1021/"]', 'head meta[name="citation_doi" i]']
+			: ['head meta[name="citation_doi" i]', 'a.doi[href^="https://doi.org/10.1016/"]'];
+		const found = new Set();
+		for (const selector of selectors) {
+			const node = document.querySelector(selector);
+			const value = node?.content || node?.href;
+			if (!value) continue;
+			const doi = (Zotero.Utilities.cleanDOI(value.replace(/^https:\/\/doi\.org\//i, '')) || '').toLowerCase();
+			if ((acs ? /^10\.1021\/[a-z0-9.-]+$/ : /^10\.1016\/[a-z0-9._()-]+$/).test(doi)) found.add(doi);
+		}
+		return found.size === 1 ? [...found][0] : '';
+	},
+
+	async _paperLoopTranslatePrimaryDOI(doi, types) {
+		// Pass only the verified identifier to Zotero's existing DOI web
+		// translator. Sending the entire article would resolve every reference.
+		if (!doi || !Zotero.isManifestV3 || !Zotero.Translators?.get || !Zotero.VirtualOffscreenTranslate) return null;
+		const translator = await Zotero.Translators.get('c159dcfe-8a53-4301-a499-30f6549c340d');
+		if (!translator?.translatorID) return null;
+		const translate = await Zotero.VirtualOffscreenTranslate.create();
+		const doc = document.implementation.createHTMLDocument('');
+		doc.body.textContent = doi;
+		await translate.setDocument({documentElement:doc.documentElement, location:{href:'https://doi.org/' + doi}});
+		let multiple = false;
+		await translate.setHandler('select', (_obj, _choices, done) => { multiple = true; done(false); });
+		await translate.setTranslator(translator);
+		const items = await translate.translate();
+		const item = items?.[0];
+		if (multiple || items?.length !== 1 || !types.has(item?.itemType) || !String(item.title || '').trim()
+				|| (Zotero.Utilities.cleanDOI(item.DOI || '') || '').toLowerCase() !== doi) return null;
+		return item;
+	},
+
+	// Keep the translated item in this isolated frame until the worker
+	// rechecks the live authorization and target.
 	async paperLoopPrepareAgent(url, nonce, expectedDOI) {
 		this._agentPrepared = null;
 		const block = () => this._paperLoopAgentBlock(url);
@@ -285,27 +352,56 @@ let PageSaving = {
 		const detection = await this.paperLoopDetect();
 		reason = block();
 		if (reason) return {reason};
-		if (detection.status !== 'ready' || !this.translators.length) return {reason:'NO_TRANSLATOR'};
 		const types = new Set(['journalArticle', 'conferencePaper', 'thesis', 'bookSection', 'report', 'preprint']);
-		if (this.translators[0].itemType === 'multiple') return {reason:'UNSUPPORTED_ITEM'};
-		const translators = this.translators.filter(t => !t.itemType || types.has(t.itemType));
-		if (!translators.length) return {reason:'UNSUPPORTED_ITEM'};
-		let multiple = false, items;
-		try {
-			const translate = await this._initTranslate(translators[0].itemType);
-			({items} = await Zotero.TranslateWeb.translate({
-				translate, translators,
-				onSelect(_obj, _choices, done) { multiple = true; done(false); }
-			}));
+		const primaryDOI = this._paperLoopPrimaryDOI(url);
+		if (primaryDOI && expectedDOI && primaryDOI !== expectedDOI) return {reason:'DOI_MISMATCH'};
+		const expected = primaryDOI || expectedDOI;
+		const candidates = detection.status === 'ready' ? this.translators : [];
+		const translators = candidates.filter(t => !t.itemType || types.has(t.itemType));
+		if (candidates[0]?.itemType === 'multiple' && !primaryDOI) return {reason:'UNSUPPORTED_ITEM'};
+		let item, failure = candidates.length ? 'UNSUPPORTED_ITEM' : 'NO_TRANSLATOR';
+		// Reset the offscreen instance for each candidate. A site translator
+		// may finish with an empty result (e.g. an unavailable RIS export).
+		for (const translator of translators) {
+			let multiple = false;
+			try {
+				const translate = await this._initTranslate(translator.itemType);
+				const {items} = await Zotero.TranslateWeb.translate({
+					translate, translators:[translator],
+					onSelect(_obj, _choices, done) { multiple = true; done(false); }
+				});
+				reason = block();
+				if (reason) return {reason};
+				if (multiple || !Array.isArray(items) || items.length !== 1) {
+					if (!primaryDOI && (multiple || items?.length > 1)) return {reason:'UNSUPPORTED_ITEM'};
+					continue;
+				}
+				const candidate = items[0];
+				if (!types.has(candidate?.itemType) || !String(candidate.title || '').trim()) continue;
+				const actual = (Zotero.Utilities.cleanDOI(candidate.DOI || '') || '').toLowerCase();
+				if (expected && actual !== expected) {
+					if (actual || !primaryDOI) return {reason:'DOI_MISMATCH'};
+					failure = 'DOI_MISMATCH';
+					continue;
+				}
+				item = candidate;
+				break;
+			}
+			catch (_) {
+				reason = block();
+				if (reason) return {reason};
+				if (multiple && !primaryDOI) return {reason:'UNSUPPORTED_ITEM'};
+				failure = multiple ? 'UNSUPPORTED_ITEM' : 'NO_TRANSLATOR';
+			}
 		}
-		catch (_) { return {reason:block() || (multiple ? 'UNSUPPORTED_ITEM' : 'NO_TRANSLATOR')}; }
+		if (!item && primaryDOI) {
+			try { item = await this._paperLoopTranslatePrimaryDOI(primaryDOI, types); }
+			catch (_) { /* No verified result. Do not create a webpage. */ }
+		}
 		reason = block();
-		if (reason) return {reason};
-		if (multiple || !Array.isArray(items) || items.length !== 1
-				|| !types.has(items[0]?.itemType) || !String(items[0].title || '').trim()) return {reason:'UNSUPPORTED_ITEM'};
-		const item = items[0];
+		if (reason || !item) return {reason:reason || failure};
 		const doi = (Zotero.Utilities.cleanDOI(item.DOI || '') || '').toLowerCase();
-		if (expectedDOI && (!doi || doi !== expectedDOI)) return {reason:'DOI_MISMATCH'};
+		if (expected && doi !== expected) return {reason:'DOI_MISMATCH'};
 		const attachments = Array.isArray(item.attachments) ? item.attachments : [];
 		const pdfs = attachments.filter(a => a?.mimeType === 'application/pdf' && a.snapshot !== false && typeof a.url === 'string');
 		const pdf = pdfs.find(a => a.isPrimary || /full text pdf/i.test(a.title || '')) || pdfs[0];
@@ -323,9 +419,21 @@ let PageSaving = {
 				if (viewLinks.length >= 24) break;
 			}
 		}
+		else if (/^https:\/\/pubs\.acs\.org\//i.test(url) || /^https:\/\/(?:kns|kns8)\.cnki\.net\//i.test(url)) {
+			// Only a visible main-article action. Exclude reference PDFs, CAJ and supporting information.
+			const selector = new URL(url).hostname === 'pubs.acs.org'
+				? 'a.article-pdf-button[href*="/article-pdf/"],a.article-pdfLink[href*="/article-pdf/"]'
+				: 'a#pdfDown[href],.btn-dlpdf > a[href]';
+			for (const a of document.querySelectorAll(selector)) {
+				if (a.hidden || a.getAttribute('aria-disabled') === 'true' || !a.getClientRects().length
+					|| (a.checkVisibility && !a.checkVisibility({visibilityProperty:true,opacityProperty:true}))) continue;
+				if (a.href && a.href.length <= 8192) viewLinks.push({url:a.href, view:true});
+				if (viewLinks.length >= 4) break;
+			}
+		}
 		// A single page snapshot is the only attachment handled by the normal
 		// save session. The worker handles the explicitly scoped PDF separately.
-		item.attachments = attachments.some(a => a?.mimeType === 'text/html' && a.snapshot !== false)
+		item.attachments = (primaryDOI || attachments.some(a => a?.mimeType === 'text/html' && a.snapshot !== false))
 			? [{mimeType:'text/html', title:'Snapshot', url}] : [];
 		this._agentPrepared = {item, url, nonce, at: Date.now()};
 		return {doi, pdf:pdf?.url || '', viewLinks, url};

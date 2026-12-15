@@ -38,6 +38,7 @@ Zotero.PaperLoopFlow = class {
   editor.addEventListener('input',()=>this.selectCaret());
  }
  locked(){return this.options.locked();}
+ t(zh,en){return this.options.t?this.options.t(zh,en):zh;}
  editLocked(){return this.options.editLocked?this.options.editLocked():this.locked();}
  selectCaret(){const selection=this.shadow.getSelection?.()||document.getSelection();if(selection?.anchorNode&&this.editor.contains(selection.anchorNode))this.select(selection.anchorNode);}
  images(){return [...this.store.querySelectorAll('img[data-attachment-key]')];}
@@ -118,11 +119,11 @@ Zotero.PaperLoopFlow = class {
  entries(){return [...this.editor.children].filter(e=>!e.matches('img,.paperloop-image-caption,.paperloop-image-source,.paperloop-gallery-title,.paperloop-figure-title,.pl-ui')&&!e.querySelector('img')&&(e.matches('.paperloop-entry')||e.textContent.trim()));}
  select(node){if(node?.nodeType===3)node=node.parentElement;while(node&&node.parentElement!==this.editor)node=node.parentElement;if(node&&node.parentElement===this.editor&&!node.querySelector('img')&&!node.matches('img,.pl-ui'))this.active=node;this.update();}
  id(entry){let id=[...entry.classList].find(c=>/^pl-entry-[a-z0-9-]+$/i.test(c));if(!id){id='pl-entry-'+crypto.randomUUID();entry.classList.add(id);}return id;}
- title(entry){const clone=entry.cloneNode(true);clone.querySelectorAll('.pl-ui,.paperloop-ref-summary').forEach(n=>n.remove());return (clone.querySelector('h2,h3,h4')?.textContent||clone.textContent||'未命名笔记').trim().slice(0,60);}
+ title(entry){const clone=entry.cloneNode(true);clone.querySelectorAll('.pl-ui,.paperloop-ref-summary').forEach(n=>n.remove());return (clone.querySelector('h2,h3,h4')?.textContent||clone.textContent||this.t('未命名笔记','Untitled note')).trim().slice(0,60);}
  resolve(id){return /^[A-Z0-9]{8}$/.test(this.mapping[id]||'')?this.mapping[id]:id;}
  refs(entry){return [...entry.classList].filter(c=>/^pl-ref-[A-Za-z0-9-]{8,64}$/.test(c)).map(c=>({token:c,id:this.resolve(c.slice(7))}));}
  associated(record){return this.entries().filter(e=>this.refs(e).some(r=>r.id===record.id)).map(entry=>({entry,title:this.title(entry)}));}
- caption(record){return this.associated(record)[0]?.title||record.caption||'图片';}
+ caption(record){return this.associated(record)[0]?.title||record.caption||this.t('图片','Image');}
  setMap(map){this.mapping=map||{};for(const [id,name] of Object.entries(this.names)){const key=this.mapping[id],nodes=this.images().filter(img=>img.dataset.attachmentKey===key);if(nodes.length){nodes.forEach(img=>img.alt=name);delete this.names[id];}}this.update();}
  restoreDraft(ids,names={}){this.excluded=new Set(Array.isArray(ids)?ids.filter(id=>typeof id==='string'&&/^[a-z0-9-]{8,64}$/i.test(id)):[]);this.names=Object.fromEntries(Object.entries(names||{}).filter(([id,name])=>/^[a-z0-9-]{8,64}$/i.test(id)&&typeof name==='string'&&name.trim()).map(([id,name])=>[id,this.normalizeName(name)]));}
  excludedIDs(){return [...this.excluded];}
@@ -134,7 +135,7 @@ Zotero.PaperLoopFlow = class {
   if(this.locked())return false;const name=this.normalizeName(value);if(!name)return false;if(name===this.imageName(record))return true;
   if(record.kind==='pending'){const had=Object.hasOwn(this.names,record.id),old=this.names[record.id];this.names[record.id]=name;this.push(()=>{if(had)this.names[record.id]=old;else delete this.names[record.id];});}
   else {const nodes=this.images().filter(img=>img.dataset.attachmentKey===record.id);if(!nodes.length)return false;const old=nodes.map(img=>[img,img.getAttribute('alt')]);nodes.forEach(img=>img.alt=name);this.push(()=>old.forEach(([img,alt])=>{if(alt===null)img.removeAttribute('alt');else img.alt=alt;}));}
-  this.notify();this.options.message('图片已命名为「'+name+'」，点击“保存到 Zotero”后写入笔记');return true;
+  this.notify();this.options.message(this.t('图片已命名为「'+name+'」，点击“保存到 Zotero”后写入笔记','Renamed to “'+name+'”. Save to Zotero to update the note.'));return true;
  }
  snapshot(){const clone=this.editor.cloneNode(true);clone.querySelectorAll('.pl-ui').forEach(n=>n.remove());clone.querySelectorAll('.flow-active').forEach(n=>n.classList.remove('flow-active'));return clone.innerHTML+this.store.innerHTML;}
  serialized(){
@@ -168,18 +169,25 @@ Zotero.PaperLoopFlow = class {
    if(entry.matches('div,p,h2,h3,h4,h5,h6,blockquote')){
     entry.classList.add('flow-deletable');let tools=entry.querySelector(':scope > .flow-entry-tools');
     if(!tools){tools=document.createElement('span');tools.className='pl-ui flow-entry-tools';tools.contentEditable='false';const remove=this.button('flow-entry-delete','−',()=>this.removeEntry(entry));remove.title='删除本段，保留图片；保存前可撤销';tools.append(remove);entry.append(tools);}
-    const remove=tools.querySelector('button');remove.setAttribute('aria-label','删除段落：'+this.title(entry));remove.disabled=this.editLocked();
+    const remove=tools.querySelector('button');remove.title=this.t('删除本段，保留图片。保存前可撤销','Delete the paragraph and keep its images. Undo before saving.');remove.setAttribute('aria-label',this.t('删除段落 ','Delete paragraph ')+this.title(entry));remove.disabled=this.editLocked();
    }
    const refs=this.refs(entry).filter((r,i,a)=>a.findIndex(x=>x.id===r.id)===i);let row=entry.querySelector(':scope > .flow-refs');
    if(!refs.length){row?.remove();continue;}
    if(!row){row=document.createElement('span');row.className='pl-ui flow-refs';row.contentEditable='false';entry.append(row);}
-   const signature=JSON.stringify(refs.map(r=>[r.id,items.findIndex(p=>p.id===r.id),items.find(p=>p.id===r.id)?.key]));
-   if(row.flowSignature!==signature){row.replaceChildren();row.flowSignature=signature;for(const r of refs){const record=items.find(p=>p.id===r.id);const label=record?'图 '+(items.indexOf(record)+1):'待保存图片';row.append(this.chip(label,()=>record&&gallery.open(record.key,this.title(entry)),()=>this.unlink(entry,r.id)));}}
+   const signature=this.t('zh','en')+JSON.stringify(refs.map(r=>[r.id,items.findIndex(p=>p.id===r.id),items.find(p=>p.id===r.id)?.key]));
+   if(row.flowSignature!==signature){row.replaceChildren();row.flowSignature=signature;for(const r of refs){const record=items.find(p=>p.id===r.id);const label=record?this.t('图 ','Fig. ')+(items.indexOf(record)+1):this.t('待保存图片','Pending image');row.append(this.chip(label,()=>record&&gallery.open(record.key,this.title(entry)),()=>this.unlink(entry,r.id)));}}
    row.querySelectorAll('.flow-unlink').forEach(b=>b.disabled=this.locked());
   }
-  this.linkButton.textContent=this.linking?'完成关联':'关联图片';this.linkButton.setAttribute('aria-pressed',String(this.linking));this.hint.hidden=!this.linking;this.hint.textContent='为「'+(this.active?this.title(this.active):'请先选择一段文字')+'」选择图片，可连续选择';this.undoButton.hidden=!this.undo.length;
+  this.actionBar.setAttribute('aria-label',this.t('段落操作','Paragraph actions'));
+  this.addButton.textContent=this.t('＋ 新的一段','＋ Paragraph');
+  this.removeButton.textContent=this.t('− 删除本段','− Remove');
+  this.undoButton.textContent=this.t('撤销','Undo');
+  this.linkButton.textContent=this.linking?this.t('完成关联','Done'):this.t('关联图片','Link images');
+  this.linkButton.setAttribute('aria-pressed',String(this.linking));this.hint.hidden=!this.linking;
+  this.hint.textContent=this.active?this.t('为「'+this.title(this.active)+'」选择图片，可连续选择','Select images for “'+this.title(this.active)+'”'):this.t('请先选择一段文字','Select a paragraph first');
+  this.undoButton.hidden=!this.undo.length;
   for(const button of [this.linkButton,this.undoButton])button.disabled=this.locked();this.addButton.disabled=this.editLocked();this.removeButton.disabled=this.editLocked()||!this.active||!this.entries().includes(this.active);
-  this.removeButton.title=this.active?'删除当前段落，保留图片；保存前可撤销':'先点击要删除的段落';
+  this.removeButton.title=this.active?this.t('删除当前段落，保留图片；保存前可撤销','Delete the paragraph and keep the images. Undo before saving.'):this.t('先点击要删除的段落','Select a paragraph to remove');
   // CSS :only-child ignores text nodes, so it can show an empty hint even
   // after Chromium inserts text before the sole paragraph. Inspect content.
   const content=this.editor.cloneNode(true);content.querySelectorAll('.pl-ui,.paperloop-image-source,.paperloop-image-caption,.paperloop-gallery-title,.paperloop-figure-title,.paperloop-ref-summary').forEach(n=>n.remove());
@@ -206,19 +214,19 @@ Zotero.PaperLoopFlow = class {
   }
   this.editorHelp.hidden=this.editor.dataset.empty!=='true';
  }
- chip(label,open,unlink){const span=document.createElement('span');span.className='flow-chip';span.append(this.button('flow-open',label,open));const x=this.button('flow-unlink','×',()=>{if(!this.locked())unlink();});x.setAttribute('aria-label','解除与「'+label+'」的关联');x.disabled=this.locked();span.append(x);return span;}
+ chip(label,open,unlink){const span=document.createElement('span');span.className='flow-chip';span.append(this.button('flow-open',label,open));const x=this.button('flow-unlink','×',()=>{if(!this.locked())unlink();});x.setAttribute('aria-label',this.t('解除与「'+label+'」的关联','Unlink '+label));x.disabled=this.locked();span.append(x);return span;}
  push(fn){this.undo.push(fn);if(this.undo.length>20)this.undo.shift();}
  notify(){this.update();this.options.changed();this.options.refreshGallery();}
- attach(record){if(this.locked())return;if(!this.active)this.select(this.entries()[0]);if(!this.active){this.options.message('请先新建一段文字，再关联图片');return;}const entry=this.active;if(this.refs(entry).some(r=>r.id===record.id))return;this.id(entry);const token='pl-ref-'+record.id;entry.classList.add(token);this.push(()=>{if(entry.isConnected)entry.classList.remove(token);});this.notify();this.options.message('已关联「'+this.title(entry)+'」，可继续选择图片');}
- unlink(entry,id){if(this.locked())return;const tokens=this.refs(entry).filter(r=>r.id===id).map(r=>r.token);entry.classList.remove(...tokens);this.push(()=>{if(entry.isConnected)entry.classList.add(...tokens);});this.notify();this.options.message('关联已解除，文字和图片保留；保存前可撤销');}
+ attach(record){if(this.locked())return;if(!this.active)this.select(this.entries()[0]);if(!this.active){this.options.message(this.t('请先新建一段文字，再关联图片','Add a paragraph first.'));return;}const entry=this.active;if(this.refs(entry).some(r=>r.id===record.id))return;this.id(entry);const token='pl-ref-'+record.id;entry.classList.add(token);this.push(()=>{if(entry.isConnected)entry.classList.remove(token);});this.notify();this.options.message(this.t('已关联「'+this.title(entry)+'」，可继续选择图片','Linked to “'+this.title(entry)+'”. Select more images if needed.'));}
+ unlink(entry,id){if(this.locked())return;const tokens=this.refs(entry).filter(r=>r.id===id).map(r=>r.token);entry.classList.remove(...tokens);this.push(()=>{if(entry.isConnected)entry.classList.add(...tokens);});this.notify();this.options.message(this.t('关联已解除，文字和图片保留；保存前可撤销','Unlinked. Both text and images are kept. Undo before saving.'));}
  remove(record){
   if(this.locked())return;const refs=this.entries().map(entry=>({entry,tokens:this.refs(entry).filter(r=>r.id===record.id).map(r=>r.token)}));
   refs.forEach(({entry,tokens})=>entry.classList.remove(...tokens));
   const removed=[],oldName=this.names[record.id];if(record.kind==='pending'){this.excluded.add(record.id);delete this.names[record.id];}else for(const img of this.images())if(img.dataset.attachmentKey===record.id){removed.push({img,parent:img.parentNode,next:img.nextSibling});img.remove();}
   this.push(()=>{this.excluded.delete(record.id);if(oldName!==undefined)this.names[record.id]=oldName;for(const r of removed){if(r.parent.isConnected)r.parent.insertBefore(r.img,r.next?.parentNode===r.parent?r.next:null);else this.store.append(r.img);}refs.forEach(({entry,tokens})=>{if(entry.isConnected)entry.classList.add(...tokens);});});
-  this.notify();this.options.message('图片已从草稿移除；保存后生效，保存前可撤销');
+  this.notify();this.options.message(this.t('图片已从草稿移除；保存后生效，保存前可撤销','Removed from the draft. Undo before saving.'));
  }
- removeEntry(entry){if(this.editLocked()||entry.parentNode!==this.editor)return;const next=entry.nextSibling,previous=entry.previousSibling,title=this.title(entry);entry.remove();if(this.active===entry)this.active=null;this.push(()=>{if(next?.parentNode===this.editor)this.editor.insertBefore(entry,next);else if(previous?.parentNode===this.editor)previous.after(entry);else this.editor.append(entry);this.active=entry;});this.notify();this.options.message('已删除「'+title+'」；图片保留，保存前可撤销');}
+ removeEntry(entry){if(this.editLocked()||entry.parentNode!==this.editor)return;const next=entry.nextSibling,previous=entry.previousSibling,title=this.title(entry);entry.remove();if(this.active===entry)this.active=null;this.push(()=>{if(next?.parentNode===this.editor)this.editor.insertBefore(entry,next);else if(previous?.parentNode===this.editor)previous.after(entry);else this.editor.append(entry);this.active=entry;});this.notify();this.options.message(this.t('已删除「'+title+'」；图片保留，保存前可撤销','Removed “'+title+'”. Images kept. Undo before saving.'));}
  add(){if(this.editLocked())return;const div=document.createElement('div');div.className='paperloop-entry';div.innerHTML='<p><br></p>';this.id(div);this.editor.append(div);this.active=div;this.notify();this.editor.focus();const range=document.createRange();range.selectNodeContents(div.querySelector('p'));range.collapse(true);const selection=this.shadow.getSelection?.()||document.getSelection();selection.removeAllRanges();selection.addRange(range);div.scrollIntoView({block:'nearest'});}
  reset(){this.store.replaceChildren();this.cleanImageMetadata();this.importColumns();this.extract();this.active=null;this.undo=[];this.linking=false;this.update();}
  dispose(){this.undo=[];}

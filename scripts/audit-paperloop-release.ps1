@@ -3,8 +3,8 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 foreach($part in @(
-    @{Source='browser-extension';File='PaperLoop-Browser-Extension-0.3.46.zip';Version='0.3.46'},
-    @{Source='zotero-plugin';File='PaperLoop-for-Zotero-0.5.14.xpi';Version='0.5.14'}
+    @{Source='browser-extension';File='PaperLoop-Browser-Extension-0.3.47.zip';Version='0.3.47'},
+    @{Source='zotero-plugin';File='PaperLoop-for-Zotero-0.5.15.xpi';Version='0.5.15'}
 )){
     $source=Join-Path $repo $part.Source
     $package=Join-Path (Join-Path $repo $PackageDirectory) $part.File

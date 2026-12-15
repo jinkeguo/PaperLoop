@@ -7,7 +7,7 @@ async function testWorkbenchAPI(win,item,check,root){
   check(response.status===expected,'CLI native HTTP '+data.action+' status '+response.status+' expected '+expected);
   return JSON.parse(response.responseText);
  };
- const status=await request({action:'status'});check(status.pluginVersion==='0.5.14','CLI version reports packaged plugin');
+ const status=await request({action:'status'});check(status.pluginVersion==='0.5.15','CLI version reports packaged plugin');
  await request({action:'status'},403,'wrong');
  const targets=await request({action:'targets'});check(targets.libraries.some(l=>l.libraryID===item.libraryID),'CLI discovers native library');
  const target={libraryID:item.libraryID,collectionKey:win.ZoteroPane.getSelectedCollection().key};

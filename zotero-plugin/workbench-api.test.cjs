@@ -18,7 +18,7 @@ async function mutate(action,extra={},status=200){const s=await list();return ca
 (async()=>{
  await call({action:'status'},403,{});await call({action:'status'},403,{'X-PaperLoop-CLI-Token':api.token,Origin:'https://evil.invalid'});
  await call({action:'status'},403,{'X-PaperLoop-CLI-Token':api.token,'Sec-Fetch-Site':'none'});
- assert.equal((await call({action:'status'})).pluginVersion,'0.5.14');assert.equal((await call({action:'targets'})).libraries.length,1);
+ assert.equal((await call({action:'status'})).pluginVersion,'0.5.15');assert.equal((await call({action:'targets'})).libraries.length,1);
  await call({action:'list'},400);await call({...target,libraryID:2,action:'list'},404);
  await call({...target,collectionKey:'COLL0002',action:'list'},404);
  assert.equal((await list()).rows.length,3);assert.equal(writes,0,'reading must not persist');

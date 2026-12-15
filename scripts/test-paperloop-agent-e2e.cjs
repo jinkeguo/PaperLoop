@@ -26,6 +26,9 @@ const article = `<!doctype html><html lang="en"><head><meta charset="utf-8"><tit
 <body><article><h1>${title}</h1><p>Abstract. A controlled integration fixture for PaperLoop.</p>
 <a href="${pdfURL}">Download PDF</a></article></body></html>`;
 const retryURL = articleURL.replace('S0957417424010339', 'S0957417424010340');
+const staleURL = articleURL.replace('S0957417424010339','S0957417424010398');
+const emptyArticle = '<!doctype html><html><head><title>Loading article</title></head><body>Loading</body></html>';
+let staleLoads = 0, partialLoads = 0;
 const retryPDF = retryURL + '/pdfft?download=true';
 const retryDOI = '10.5555/paperloop-agent-pdf-auth-2026';
 const retryTitle = 'PaperLoop isolated Agent article with restricted PDF';
@@ -188,7 +191,12 @@ async function main() {
                 if(!mockLogin)return html(login);
                 authenticatedPDF++;return send('application/pdf',fixturePDF());
             }
-            if(url===retryURL){autoOpened++;return html(mockLogin ? retryArticle : login);}
+            if(url===staleURL){staleLoads++;return html(emptyArticle);}
+            if(url===retryURL){
+                autoOpened++;
+                if(mockLogin && req.headers['sec-fetch-dest']==='document' && ++partialLoads===1) return html(emptyArticle);
+                return html(mockLogin ? retryArticle : login);
+            }
             if(url===retryPDF){
                 if(!pdfAuthorized||!mockLogin){htmlDownloads++;return html(login);}
                 retryDownloads++;return send('application/pdf',fixturePDF());
@@ -249,7 +257,7 @@ async function main() {
         }
         const html = body => route.fulfill({status:200,contentType:'text/html; charset=utf-8',
             headers:{'Cache-Control':'no-store'},body});
-        if ([articleURL,pdfURL,retryURL,retryPDF,viewerArticleURL,viewerEntry,viewerAsset].includes(url)
+        if ([articleURL,pdfURL,staleURL,retryURL,retryPDF,viewerArticleURL,viewerEntry,viewerAsset].includes(url)
             && request.method()==='GET') return route.continue();
         if (url === cnkiURL && request.method() === 'GET') return html(verified ? cnkiArticle : cnkiGate);
         return route.abort('blockedbyclient');
@@ -265,14 +273,29 @@ async function main() {
         const metadata = await Zotero.Connector.callMethod('getTranslators',{});
         await Zotero.Translators.loadNewMetadata(metadata,true,false);
         return {local:Zotero.Prefs.get('connector.url') === url,
-            cnki:metadata.some(t => /cnki|知网/i.test(t.label + ' ' + (t.target || ''))),
+            cnki:metadata.some(t => t.translatorID==='5c95b67b-41c5-4f55-b71a-48d5d7183063' && t.lastUpdated==='2026-05-06 05:49:57'),
             embedded:metadata.some(t => t.label === 'Embedded Metadata')};
     },base);
     check(catalog.local && catalog.embedded, 'Real extension loads Embedded Metadata from isolated Zotero');
+    const supplied=await worker.evaluate(async articleURL=>{
+        const codes=[];
+        for(const id of ['5c95b67b-41c5-4f55-b71a-48d5d7183063','7b6b135a-ed39-4d90-8e38-65516671c5bc']){
+            const t=await Zotero.Translators.get(id);
+            const bytes=new TextEncoder().encode(await Zotero.Translators.getCodeForTranslator(t));
+            codes.push([...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(b=>b.toString(16).padStart(2,'0')).join(''));
+        }
+        const [rows,proxies]=await Zotero.Translators.getWebTranslatorsForLocation(articleURL,articleURL);
+        return {codes,first:rows[0]?.label,count:rows.filter(t=>t.label==='CNKI').length,aligned:proxies.length===rows.length};
+    },cnkiURL);
+    check(supplied.codes[0]==='12531c118225b7e8f3fcd6019425f89cb3896381d60fe63598c88c1b605f0180'
+        &&supplied.codes[1]==='32af8affe5d62403dceac2061ec4767ad23d612c438ab0e82be96eb9c6377561',
+        'Browser received both supplied CNKI sources without a downgrade');
+    check(supplied.first==='CNKI'&&supplied.count===1&&supplied.aligned,
+        catalog.cnki?'The local CNKI source is preferred once':'Bundled CNKI leads detection when absent from Zotero');
     stage = 'pair in extension preferences';
-    const pageOpened = context.waitForEvent('page');
-    await worker.evaluate(async()=>{await globalThis.PaperLoopAgentUI.openOptions();});
-    const prefs = await pageOpened;
+    // Exercise the optional manual-code fallback separately from live discovery.
+    const prefs = await context.newPage();
+    await prefs.goto(new URL('preferences/preferences.html#paperloop-agent',worker.url()).href);
     await prefs.waitForURL(new URL('preferences/preferences.html#paperloop-agent',worker.url()).href);
     const statusLabel=prefs.locator('#paperloop-agent-status');
     await prefs.locator('#paperloop-agent-code').waitFor({state:'visible'});
@@ -285,9 +308,9 @@ async function main() {
     check(paired.enabled && paired.paired && paired.connected && paired.libraryID === ready.libraryID &&
         paired.collectionKey === ready.collectionKey, 'Options-page pairing connects the browser to the authorized collection');
     check(await prefs.locator('#paperloop-agent-code').inputValue() === '', 'One-time pairing code cleared from the form');
-    check((await statusLabel.innerText()).includes('已开启') && (await prefs.locator('#paperloop-agent-expiry').innerText()).includes('自动关闭')
+    check((await statusLabel.innerText()).includes('已开启') && (await prefs.locator('#paperloop-agent-expiry').innerText()).includes('退出 Zotero 后断开')
         && (await prefs.locator('#paperloop-agent-feedback').innerText()).includes('配对成功'),
-        'Options explicitly confirm activation and show automatic closing time');
+        'Options explicitly confirm activation and the end of this Zotero session');
     check(paired.phase==='ready' && paired.collections.length===2 && paired.collections.some(c=>c.isDefault && c.collectionKey===ready.collectionKey)
         && paired.collections.some(c=>!c.isDefault && c.collectionKey===ready.secondKey),'Same grant covers both selected collections with one default');
     await prefs.locator('#paperloop-agent-target-count').click();
@@ -369,8 +392,7 @@ async function main() {
     const cnkiRows = await list();
     check(cnkiSaved.jobID === gate.jobID && cnkiSaved.collectionKey === ready.collectionKey &&
         cnkiRows.length === rows.length+1 && cnkiRows.some(r => r.itemKey === cnkiSaved.itemKey && r.title === cnkiTitle),
-        catalog.cnki ? 'CNKI resume saves a Chinese article with the native translator catalog including CNKI'
-            : 'CNKI resume saves a Chinese article using Embedded Metadata without a dedicated CNKI translator');
+        'CNKI verification resume saves the correct article with the supplied translator available');
     const cnkiNative = await native('connector/paperloop/state',{libraryID:ready.libraryID,itemKey:cnkiSaved.itemKey});
     check(cnkiNative.status === 'existing' && cnkiNative.hasSnapshot && cnkiNative.snapshotAttachmentKey &&
         cnkiSaved.hasSnapshot && !cnkiNative.hasPDF && !cnkiSaved.hasPDF && cnkiSaved.state === 'metadata_only',
@@ -380,8 +402,11 @@ async function main() {
     const importsBeforeLogin = pdfImports;
     const held = await cli('collect',['-Url',retryURL,'-Doi',retryDOI,'-CollectionKey',ready.secondKey,'-WaitSeconds','80']);
     if (held.state !== 'login_required' || !held.itemKey) {
-        throw new TestFailure('Protected PDF returned ' + fixedCode(held.state) + ' ' + fixedCode(held.reason));
+        throw new TestFailure('Protected PDF returned ' + fixedCode(held.state) + ' ' + fixedCode(held.reason)
+            + ' (retried=' + !!held.retried + ', document loads=' + partialLoads + ', article requests=' + autoOpened + ')');
     }
+    check(held.retried && partialLoads===2 && held.nextAction==='sign_in',
+        'A newly opened partial article reloads once before saving and keeps the PDF login prompt');
     const heldRows = await list(ready.secondKey);
     const heldNative = await native('connector/paperloop/state',{libraryID:ready.libraryID,itemKey:held.itemKey});
     check(htmlDownloads > 0 && pdfImports === importsBeforeLogin && !held.hasPDF && !heldNative.hasPDF &&
@@ -474,6 +499,12 @@ async function main() {
     check(scopedCreates === 4 && genericCreates === 0,
         'Four article creations use only the authorized target, never the current selection');
     check(autoOpened > 0 && !leakedFixture, 'Worker opens an article with its browser session and keeps mock credentials out of Zotero');
+    stage = 'hand off a persistently incomplete article after one refresh';
+    const noItem = await cli('collect',['-Url',staleURL,'-WaitSeconds','45']);
+    check(noItem.state==='unrecognized' && noItem.nextAction==='ask_user' && noItem.retried && !noItem.itemKey &&
+        staleLoads===2 && scopedCreates===4 && genericCreates===0,
+        'Two failed extractions return a handoff without a third load or a new Zotero item'
+        + ' (' + fixedCode(noItem.state) + ', retried=' + !!noItem.retried + ', loads=' + staleLoads + ')');
     await prefs.bringToFront();
     await prefs.locator('#paperloop-agent-disconnect').click();
     await prefs.locator('#paperloop-agent-code').waitFor({state:'visible'});

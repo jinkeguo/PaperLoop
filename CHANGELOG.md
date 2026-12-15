@@ -1,5 +1,17 @@
 # Changelog
 
+## PaperLoop 0.3.47 / Zotero 0.5.15 — 2026-12-15
+
+把论文链接交给 AI Agent，PaperLoop 会在浏览器中提取题录，将可获取的 PDF 存入指定分类。打开 Agent 菜单，就能看到哪些论文已保存全文。
+
+在 Zotero 里连接一次，可选择记住浏览器。分类可以单独开关，浏览器侧栏和 Zotero 菜单都能切换中英文。
+
+Give your AI agent a paper link. PaperLoop reads the citation in your browser and saves the available PDF to your chosen Zotero collection. Open the Agent menu to see which papers have a local PDF.
+
+Connect once in Zotero and choose whether to remember the browser. Toggle collections individually and switch between English and Chinese in either menu.
+
+[中英文说明 / Release notes](docs/releases/v0.3.47.md) · [验证记录 / Validation](docs/validation/v0.3.47.md) · [Agent workflow](cli/paperloop-collect/SKILL.md)
+
 ## PaperLoop 0.3.46 / Zotero 0.5.14 — 2026-12-12
 
 - 配对浏览器后，Agent 可按分类收藏知网和 ScienceDirect 文献，下载可访问的 PDF，并在完成登录后继续原任务。

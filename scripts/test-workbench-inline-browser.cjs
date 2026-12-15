@@ -57,21 +57,37 @@ try{({chromium}=require('playwright'));}catch{
  await page.locator('[data-action=agent]').click();
  assert.equal(await page.locator('[data-action=configure]').isEnabled(),true);
  await page.evaluate(()=>{
-  const grants=new Map([['A',{collectionName:testRow.ref.name}],['B',{collectionName:'热分析'}]]);
+  const grants=new Map([['A',{collectionName:testRow.ref.name,collectionKey:'A',targetID:'C1',libraryID:1,enabled:true}],['B',{collectionName:'热分析',collectionKey:'B',targetID:'C2',libraryID:1,enabled:true}]]);
+  Zotero.Libraries={get:()=>({libraryType:'user',editable:true})};
+  Zotero.Collections={getByLibrary:()=>[],getByLibraryAndKey:(id,key)=>({id:key==='A'?1:2,libraryID:id,key,name:grants.get(key)?.collectionName})};
   const jobs=new Map(['saved','saved','saved','metadata_only','saved','saved','saved','saved','queued'].map((state,i)=>
-   [i,{site:i%2?'sciencedirect':'cnki',state,hasPDF:state==='saved',collectionKey:'A'}]));
-  const expiresAt=new Date(Date.now()+3*3600000);expiresAt.setMinutes(30,0,0);
-  if(expiresAt<=new Date())expiresAt.setDate(expiresAt.getDate()+1);
-  PaperLoopAgent.session={publicKey:{},lastSeen:Date.now(),expiresAt:+expiresAt,grants,jobs,lastClaimedJobID:7,collectionName:testRow.ref.name};
+   [i,{itemKey:state==='saved'?'ITEM000'+i:null,site:i%2?'sciencedirect':'cnki',state,hasPDF:state==='saved',collectionKey:'A',title:testItems[i%8]?.getField('title')||'Article '+i}]));
+  PaperLoopAgent.session={publicKey:{},mode:'session',channel:'test',browser:'Edge',collectionKey:'A',libraryID:1,lastSeen:Date.now(),revision:1,grants,jobs,lastClaimedJobID:7,collectionName:testRow.ref.name};
   PaperLoopAgent.refresh();ui.updateAgent();
  });
- assert.equal(await page.locator('[data-kind=pdf] strong').innerText(),'7');
- assert.equal(await page.locator('[data-kind=metadata] strong').innerText(),'1');
- assert.equal(await page.locator('[data-kind=queued] strong').innerText(),'1');
+ assert.equal(await page.locator('.task-list .task-card').count(),2);
+ assert.match(await page.locator('.section-head .conn-sub').innerText(),/7 篇含 PDF/);
+ // A single paper may be filed under two collections without a second PDF.
+ await page.evaluate(()=>{const jobs=PaperLoopAgent.session.jobs;jobs.set(9,{...jobs.get(0),collectionKey:'B'});ui.updateAgent(true);});
+ assert.match(await page.locator('.section-head .conn-sub').innerText(),/7 篇含 PDF/);
+ await page.evaluate(()=>{PaperLoopAgent.session.jobs.delete(9);ui.updateAgent(true);});
+ assert.equal(await page.locator('.switch').count(),2);
+ await page.locator('.switch').first().click();
+ assert.equal(await page.locator('.switch').first().getAttribute('aria-checked'),'false');
+ assert.equal(await page.locator('.switch').last().getAttribute('aria-checked'),'true');
+ assert.equal(await page.evaluate(()=>PaperLoopAgent.session.collectionKey),'B');
+ await page.locator('.switch').first().click();
+ await page.locator('.default-btn').first().click();
+ await page.locator('[data-action=pause]').click();assert.equal(await page.evaluate(()=>PaperLoopAgent.session.paused),true);
+ await page.locator('[data-action=pause]').click();assert.equal(await page.evaluate(()=>PaperLoopAgent.session.paused),false);
+ await page.locator('[data-action=en]').click();assert.equal(await page.locator('.section-title').first().innerText(),'Collections');
+ await page.locator('[data-action=zh]').click();
+ await page.locator('.search-input').fill('gelation');assert.equal((await rows()).length,1);
+ await page.locator('.search-input').fill('');
  assert.equal(await page.locator('#paperloop-agent-slot button').count(),1);
  await page.evaluate(()=>{const a=PaperLoopAgent;a.session.jobs.get(8).state='login_required';a.refresh();ui.updateAgent();});
- assert.match(await page.locator('#paperloop-agent-status').innerText(),/等待网站登录/);
- assert.equal(await page.locator('[data-kind=pending] strong').innerText(),'1');
+ assert.match(await page.locator('.conn-label').innerText(),/等待网站登录/);
+ assert.match(await page.locator('.task-list').innerText(),/等待登录/);
  await page.evaluate(()=>{const a=PaperLoopAgent;a.session.jobs.delete(8);a.refresh();ui.updateAgent();});
  await page.locator('[data-filter=uncited]').click();
  assert.deepEqual(await page.locator('.pl-num').allTextContents(),['05','06']);
